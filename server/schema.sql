@@ -115,6 +115,8 @@ do $$ begin
   alter table empresas add constraint empresas_segmento_check check (segmento in ('servico', 'produto'));
 exception when duplicate_object then null; end $$;
 create index if not exists ix_empresas_escritorio on empresas (escritorio_id);
+-- Relatório semanal: quando ligado, a receita conta só nova venda (tipo_receita = 'nova'). Vale por empresa.
+alter table empresas add column if not exists semanal_so_nova_venda boolean not null default false;
 
 -- Linha da DRE onde cada categoria entra (receita bruta, deduções, custos, despesas operacionais, financeiras, outras).
 -- "fora_resultado": transferências entre contas, empréstimos e aportes. Mexem no saldo, mas não entram na DRE nem no Forecast.

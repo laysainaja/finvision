@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
-import { qs, useApi } from '../lib/api';
+import { api, qs, useApi } from '../lib/api';
 import { useEmpresa } from '../lib/empresa';
 import { addMeses, brl, dataBR, fimMes, hoje, inicioMes, mesCurto, num } from '../lib/format';
 import { exportarCSV, pctCSV } from '../lib/exportar';
 import type { AgruparAnalise, Regime, RelatorioAnalise, RelatorioDRE, RelatorioVencidos, TipoLancamento } from '../types';
-import { Icon, Modal } from '../components/ui';
+import { Icon, Modal, useAcao } from '../components/ui';
 import { SeletorPeriodo, periodoDe, nomePeriodo, type Periodo as PeriodoSel } from '../components/SeletorPeriodo';
 import { TopoRelatorio } from '../components/LogoEmpresa';
 
@@ -426,7 +426,7 @@ export function Vencidos() {
 // ---------- Relatório do mês (realizado) ----------
 
 interface RelMensal {
-  de: string; ate: string; receitas: number; despesas: number; total: number; n_receitas: number; n_despesas: number;
+  de: string; ate: string; so_nova_venda: boolean; receitas: number; despesas: number; total: number; n_receitas: number; n_despesas: number;
   clientes: { nome: string; total: number; n: number }[]; pagamentos: { nome: string; total: number; n: number }[];
   referencia: string; caixa: number; contas: { nome: string; saldo: number }[];
   inadimplencia: number; inadimplentes: { nome: string; total: number; n: number; maior_atraso: number }[];
@@ -463,10 +463,15 @@ function TabelaParticipacao({ titulo, coluna, itens, total, cor }: { titulo: str
 export function RelatorioMensal() {
   const { base, versao, empresa } = useEmpresa();
   const [periodo, setPeriodo] = useState<PeriodoSel>(() => periodoDe('mes'));
-  const { data, erro } = useApi<RelMensal>(`${base}/relatorios/mensal${qs({ de: periodo.de, ate: periodo.ate, v: versao })}`);
+  const { data, erro, recarregar } = useApi<RelMensal>(`${base}/relatorios/mensal${qs({ de: periodo.de, ate: periodo.ate, v: versao })}`);
+  const acao = useAcao();
+  const nomeReceitas = data?.so_nova_venda ? 'Receitas de nova venda' : 'Receitas realizadas';
+  const alternarNova = async (v: boolean) => {
+    if (await acao(() => api.put(`${base}/relatorios/mensal/config`, { so_nova_venda: v }), v ? 'Receita do relatório semanal: só nova venda.' : 'Receita do relatório semanal: todas.')) recarregar();
+  };
   const exportar = () => data && exportarCSV(`Relatório semanal ${empresa?.nome} ${data.de} a ${data.ate}`, ['', 'Lançamentos', 'Valor (R$)'], [
-    ['Receitas realizadas', data.n_receitas, data.receitas], ['Despesas realizadas', data.n_despesas, data.despesas], ['Total do período', null, data.total], [],
-    ['RECEITA POR CLIENTE'], ...data.clientes.map((c) => [c.nome, c.n, c.total]), [],
+    [nomeReceitas, data.n_receitas, data.receitas], ['Despesas realizadas', data.n_despesas, data.despesas], ['Total do período', null, data.total], [],
+    [data.so_nova_venda ? 'RECEITA POR CLIENTE (só nova venda)' : 'RECEITA POR CLIENTE'], ...data.clientes.map((c) => [c.nome, c.n, c.total]), [],
     ['ANÁLISE DE PAGAMENTOS (por categoria)'], ...data.pagamentos.map((c) => [c.nome, c.n, c.total]), [],
     [`SALDO EM CAIXA em ${dataBR(data.referencia)}`, null, data.caixa], ...data.contas.map((c) => [c.nome, null, c.saldo]), [],
     [`INADIMPLÊNCIA em ${dataBR(data.referencia)} (cobranças vencidas)`, null, data.inadimplencia],
@@ -488,6 +493,11 @@ export function RelatorioMensal() {
       <div className="card">
         <div className="toolbar">
           <SeletorPeriodo valor={periodo} onChange={setPeriodo} />
+          {data && (
+            <label className="check" title="Vale só para esta empresa e fica salvo">
+              <input type="checkbox" checked={data.so_nova_venda} onChange={(e) => alternarNova(e.target.checked)} /> Receita: só nova venda
+            </label>
+          )}
           <button className="btn" style={{ marginLeft: 'auto' }} onClick={baixarPDF} disabled={!data}><Icon name="extrato" /> Baixar PDF</button>
           <button className="btn" onClick={exportar} disabled={!data}><Icon name="upload" /> Exportar planilha</button>
         </div>
@@ -495,7 +505,7 @@ export function RelatorioMensal() {
         {data && (
           <div className="cartoes-extrato rel-cartoes ltv-cartoes">
             <div className="cartao-extrato"><span className="kpi-label">Saldo em caixa (R$)</span><span className={'cartao-valor num ' + (data.caixa < 0 ? 'alerta' : '')}>{brl(data.caixa)}</span><span className="small muted">em {dataBR(data.referencia)} · {data.contas.length} conta(s)</span></div>
-            <div className="cartao-extrato"><span className="kpi-label">Receitas realizadas (R$)</span><span className="cartao-valor num entrada">{brl(data.receitas)}</span><span className="small muted">{data.n_receitas} recebimento(s)</span></div>
+            <div className="cartao-extrato"><span className="kpi-label">{nomeReceitas} (R$)</span><span className="cartao-valor num entrada">{brl(data.receitas)}</span><span className="small muted">{data.n_receitas} recebimento(s){data.so_nova_venda ? ' · recorrente e avulsa fora' : ''}</span></div>
             <div className="cartao-extrato"><span className="kpi-label">Despesas realizadas (R$)</span><span className="cartao-valor num saida">{brl(data.despesas)}</span><span className="small muted">{data.n_despesas} pagamento(s)</span></div>
             <div className="cartao-extrato total"><span className="kpi-label">Total do período (R$)</span><span className={'cartao-valor num ' + (data.total < 0 ? 'alerta' : '')}>{brl(data.total)}</span><span className="small muted">receitas − despesas</span></div>
           </div>
@@ -503,7 +513,7 @@ export function RelatorioMensal() {
       </div>
       {data && (
         <>
-          <TabelaParticipacao titulo="Receita por cliente" coluna="Cliente" itens={data.clientes} total={data.receitas} cor="var(--serie-entrada)" />
+          <TabelaParticipacao titulo={data.so_nova_venda ? 'Receita por cliente (nova venda)' : 'Receita por cliente'} coluna="Cliente" itens={data.clientes} total={data.receitas} cor="var(--serie-entrada)" />
           <TabelaParticipacao titulo="Análise de pagamentos" coluna="Categoria" itens={data.pagamentos} total={data.despesas} cor="var(--serie-saida)" />
           <div className="card">
             <div className="card-header"><h2>Inadimplência</h2><span className="muted small">cobranças vencidas em {dataBR(data.referencia)} · {brl(data.inadimplencia)}</span></div>

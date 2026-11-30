@@ -218,11 +218,14 @@ const FAIXAS = [
 relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
   check(isDate(req.query.de) && isDate(req.query.ate) && req.query.de <= req.query.ate, 'Período inválido.');
   const p = { eid: req.eid, de: req.query.de, ate: req.query.ate };
+  // Opção da empresa: receita só de nova venda (recorrente e avulsa ficam fora das receitas, do total e da receita por cliente).
+  const soNova = !!(await get('SELECT semanal_so_nova_venda AS v FROM empresas WHERE id = :eid', { eid: req.eid }))?.v;
+  const receitaFiltro = soNova ? "AND (l.tipo <> 'receber' OR l.tipo_receita = 'nova')" : '';
   // Sem transferências e sem a categoria "Antecipação" (entra e sai o mesmo valor: só inflaria receitas e despesas).
   // O saldo em caixa continua com tudo, porque é o dinheiro real das contas.
   const base = `FROM lancamentos l LEFT JOIN categorias c ON c.id = l.categoria_id LEFT JOIN contatos ct ON ct.id = l.contato_id
     WHERE l.empresa_id = :eid AND l.data_pagamento BETWEEN :de AND :ate AND l.transferencia_id IS NULL
-      AND COALESCE(c.nome, '') !~* '^\\s*antecipa(ç|c)(ã|a)o\\s*$'`;
+      AND COALESCE(c.nome, '') !~* '^\\s*antecipa(ç|c)(ã|a)o\\s*$' ${receitaFiltro}`;
   // Caixa e inadimplência na data de referência: o fim do período (ou hoje, se o período ainda não acabou).
   const h = hoje();
   const ref = p.ate < h ? p.ate : h;
@@ -253,10 +256,17 @@ relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
     c.maior_atraso = Math.max(c.maior_atraso, diffDays(ref, l.vencimento));
   }
   res.json({
-    de: p.de, ate: p.ate, ...totais, total: totais.receitas - totais.despesas, clientes, pagamentos,
+    de: p.de, ate: p.ate, so_nova_venda: soNova, ...totais, total: totais.receitas - totais.despesas, clientes, pagamentos,
     referencia: ref, caixa: contas.reduce((s, c) => s + c.saldo, 0), contas,
     inadimplencia: vencidos.reduce((s, l) => s + l.valor, 0), inadimplentes: [...inad.values()].sort((a, b) => b.total - a.total),
   });
+});
+
+// Liga/desliga, para a empresa, "receita só de nova venda" no relatório semanal.
+relatoriosRouter.put('/relatorios/mensal/config', async (req, res) => {
+  check(typeof req.body.so_nova_venda === 'boolean', 'Informe se a receita conta só nova venda.');
+  await all('UPDATE empresas SET semanal_so_nova_venda = :v WHERE id = :eid', { v: req.body.so_nova_venda, eid: req.eid });
+  res.json({ so_nova_venda: req.body.so_nova_venda });
 });
 
 relatoriosRouter.get('/relatorios/vencidos', async (req, res) => {
