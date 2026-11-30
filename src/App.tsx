@@ -63,21 +63,33 @@ type Rota = string;
 // Relatórios que repetiam outro (links antigos levam ao equivalente).
 const ANTIGAS: Record<string, string> = { 'relatorios/clientes': 'relatorios/recebimentos', 'relatorios/fornecedores': 'relatorios/pagamentos', 'relatorios/margem': 'relatorios/dre' };
 
-/** Menu lateral inteiro fechado ou aberto pelo botão ☰ (lembrado no navegador). */
+/** Celular e iPad em pé: o menu vira gaveta (abre pelo ☰, fecha ao escolher uma tela). Mesmo limite do styles.css. */
+const telaPequena = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 1024px)').matches;
+
+/** Menu lateral inteiro fechado ou aberto pelo botão ☰ (lembrado no navegador; na tela pequena começa fechado). */
 function useMenuLateral() {
   const [fechado, setFechado] = useState(() => {
+    if (telaPequena()) return true;
     try {
       return localStorage.getItem('finvision:menu-lateral-fechado') === '1';
     } catch {
       return false;
     }
   });
+  // Na tela pequena, escolher uma tela fecha a gaveta.
+  useEffect(() => {
+    const fechar = () => telaPequena() && setFechado(true);
+    window.addEventListener('hashchange', fechar);
+    return () => window.removeEventListener('hashchange', fechar);
+  }, []);
   const alternarMenu = () =>
     setFechado((f) => {
-      try {
-        localStorage.setItem('finvision:menu-lateral-fechado', f ? '0' : '1');
-      } catch {
-        /* sem armazenamento: só não lembra */
+      if (!telaPequena()) {
+        try {
+          localStorage.setItem('finvision:menu-lateral-fechado', f ? '0' : '1');
+        } catch {
+          /* sem armazenamento: só não lembra */
+        }
       }
       return !f;
     });
@@ -210,7 +222,7 @@ function Layout() {
             {avulsas.length > 0 && <optgroup label="Outras empresas">{avulsas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}</optgroup>}
             {podeCriarEmpresa && <option value="nova">+ Nova empresa…</option>}
           </select>
-          <span className="muted small" style={{ marginLeft: 'auto' }}>{session?.user.email}</span>
+          <span className="muted small topo-email" style={{ marginLeft: 'auto' }}>{session?.user.email}</span>
           <BotaoPessoal email={session?.user.email} />
           <button className="btn btn-sm" onClick={sair}>Sair</button>
         </header>
@@ -260,6 +272,8 @@ function Layout() {
         })}
         <div className="sidebar-rodape">v0.3</div>
       </nav>
+      {/* Fundo escuro da gaveta (só aparece na tela pequena, pelo CSS): tocar fora fecha o menu. */}
+      {!menuFechado && <div className="menu-fundo" onClick={alternarMenu} aria-hidden="true" />}
       <div className="main">
         <header className="topbar">
           <button className="btn btn-ghost btn-sm btn-menu" onClick={alternarMenu} aria-label={menuFechado ? 'Abrir o menu' : 'Fechar o menu'} title={menuFechado ? 'Abrir o menu' : 'Fechar o menu'} aria-expanded={!menuFechado}>
@@ -289,8 +303,8 @@ function Layout() {
             {podeCriarEmpresa && <option value="nova">+ Nova empresa…</option>}
           </select>
           <span className={'badge badge-segmento-' + empresa.segmento} title="Segmento da empresa">{NOME_SEGMENTO[empresa.segmento]}</span>
-          {empresa.documento && <span className="muted small">{empresa.documento}</span>}
-          <span className="muted small" style={{ marginLeft: 'auto' }}>{session?.user.email}</span>
+          {empresa.documento && <span className="muted small topo-doc">{empresa.documento}</span>}
+          <span className="muted small topo-email" style={{ marginLeft: 'auto' }}>{session?.user.email}</span>
           <BotaoPessoal email={session?.user.email} />
           <button className="btn btn-sm" onClick={sair}>Sair</button>
         </header>

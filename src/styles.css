@@ -554,3 +554,48 @@ td > .barra-h-trilho { display: block; min-width: 80px; }
 .cmv-alerta { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; }
 .cmv-alerta.alto { border-color: var(--aviso); background: var(--aviso-soft); }
 .cmv-alerta .badge { flex: none; }
+
+/* ===== Celular e iPad em pé: menu vira gaveta, topo em duas linhas, conteúdo com margem menor ===== */
+.menu-fundo { display: none; }
+@media (max-width: 1024px) {
+  .app, .app.menu-fechado { grid-template-columns: minmax(0, 1fr); }
+  .sidebar {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 45;
+    width: min(280px, 86vw); height: 100dvh; flex-direction: column; overflow-x: hidden; overflow-y: auto;
+    padding: calc(env(safe-area-inset-top, 0px) + 20px) 12px calc(env(safe-area-inset-bottom, 0px) + 16px) max(12px, env(safe-area-inset-left, 0px));
+    box-shadow: var(--shadow-lg);
+  }
+  .brand { display: flex; }
+  .sidebar-rodape { display: block; }
+  .menu-fundo { display: block; position: fixed; inset: 0; z-index: 44; background: rgba(10, 16, 24, 0.45); }
+  .topbar { flex-wrap: wrap; row-gap: 8px; padding: 10px 20px; }
+  .content { padding: 20px; }
+  .topbar .empresa-select { min-width: 0; flex: 1 1 220px; }
+}
+@media (max-width: 640px) {
+  .topbar { padding: 10px 14px; }
+  .topbar .topo-email, .topbar .topo-doc { display: none; }
+  .topbar .empresa-select { flex: 1 1 100%; order: 5; }
+  .content { padding: 14px; gap: 14px; }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi { padding: 12px 14px; }
+  .kpi-valor { font-size: 19px; }
+  .card-header, .toolbar { padding-left: 14px; padding-right: 14px; }
+  .card-pad { padding: 14px; }
+  .page-header h1 { font-size: 19px; }
+  .modal { max-height: calc(100dvh - 24px); }
+  .overlay { padding: 12px; }
+  .modal-header, .modal-body, .modal-footer { padding-left: 16px; padding-right: 16px; }
+  .modal-footer { flex-wrap: wrap; }
+  .toasts { left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
+  .toast { max-width: none; }
+}
+@media (max-width: 380px) {
+  .grid-4 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Itens de grade podem encolher abaixo do conteúdo (gráficos e tabelas rolam dentro do próprio cartão). */
+.grid > * { min-width: 0; }
+@media (max-width: 1100px) { .grid-main, .conc-layout { grid-template-columns: minmax(0, 1fr); } }
+a.btn { text-decoration: none; color: inherit; }
+a.btn-primary { color: #fff; }
