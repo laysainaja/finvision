@@ -218,8 +218,11 @@ const FAIXAS = [
 relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
   check(isDate(req.query.de) && isDate(req.query.ate) && req.query.de <= req.query.ate, 'Período inválido.');
   const p = { eid: req.eid, de: req.query.de, ate: req.query.ate };
+  // Sem transferências e sem a categoria "Antecipação" (entra e sai o mesmo valor: só inflaria receitas e despesas).
+  // O saldo em caixa continua com tudo, porque é o dinheiro real das contas.
   const base = `FROM lancamentos l LEFT JOIN categorias c ON c.id = l.categoria_id LEFT JOIN contatos ct ON ct.id = l.contato_id
-    WHERE l.empresa_id = :eid AND l.data_pagamento BETWEEN :de AND :ate AND l.transferencia_id IS NULL`;
+    WHERE l.empresa_id = :eid AND l.data_pagamento BETWEEN :de AND :ate AND l.transferencia_id IS NULL
+      AND COALESCE(c.nome, '') !~* '^\\s*antecipa(ç|c)(ã|a)o\\s*$'`;
   // Caixa e inadimplência na data de referência: o fim do período (ou hoje, se o período ainda não acabou).
   const h = hoje();
   const ref = p.ate < h ? p.ate : h;

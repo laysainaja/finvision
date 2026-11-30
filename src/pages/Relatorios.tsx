@@ -484,7 +484,7 @@ export function RelatorioMensal() {
   return (
     <>
       <TopoRelatorio titulo="Relatório semanal" periodo={nomePeriodo(periodo)}
-        descricao="O que já foi realizado no período: receitas recebidas, despesas pagas, receita por cliente e para onde foi o dinheiro." />
+        descricao="O que já foi realizado no período: receitas recebidas, despesas pagas, receita por cliente e para onde foi o dinheiro. A categoria Antecipação (entra e sai o mesmo valor) não entra." />
       <div className="card">
         <div className="toolbar">
           <SeletorPeriodo valor={periodo} onChange={setPeriodo} />
