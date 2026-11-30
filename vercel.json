@@ -5,8 +5,9 @@
   "outputDirectory": "dist",
   "regions": ["gru1"],
   "rewrites": [
-    { "source": "/pessoal", "destination": "https://finvision-pf.vercel.app/pessoal/" },
-    { "source": "/pessoal/:path*", "destination": "https://finvision-pf.vercel.app/pessoal/:path*" },
+    { "source": "/pessoal", "destination": "https://finvision-pf.vercel.app/pessoal/index.html" },
+    { "source": "/pessoal/", "destination": "https://finvision-pf.vercel.app/pessoal/index.html" },
+    { "source": "/pessoal/:path+", "destination": "https://finvision-pf.vercel.app/pessoal/:path+" },
     { "source": "/api/(.*)", "destination": "/api" }
   ],
   "headers": [
