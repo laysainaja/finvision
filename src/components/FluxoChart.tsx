@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Agrupamento, PeriodoFluxo } from '../types';
 import { brl, brlCompacto, dataBR, diaMes, mesCurto } from '../lib/format';
 
+/** Largura do quadro onde o gráfico está. Mede assim que o quadro aparece (no celular, começar com 800px
+ *  esticava a página e o gráfico ficava preso nesse tamanho). */
 function useLargura() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(800);
-  useEffect(() => {
-    if (!ref.current) return;
-    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
-    ro.observe(ref.current);
-    return () => ro.disconnect();
+  const [w, setW] = useState(0);
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    ro.current?.disconnect();
+    if (!el) return;
+    setW(el.clientWidth);
+    ro.current = new ResizeObserver(([e]) => setW(e.contentRect.width));
+    ro.current.observe(el);
   }, []);
-  return [ref, w] as const;
+  useEffect(() => () => ro.current?.disconnect(), []);
+  return [ref, w || 600] as const;
 }
 
 /** Ticks "redondos" (1, 2, 5 × 10ⁿ) cobrindo [min, max]. */
@@ -81,7 +85,7 @@ export function FluxoChart({ periodos, agrupar, hoje }: { periodos: PeriodoFluxo
   const p = hover !== null ? periodos[hover] : null;
 
   return (
-    <div ref={ref} style={{ position: 'relative' }} onMouseLeave={() => setHover(null)}>
+    <div ref={ref} style={{ position: 'relative', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }} onMouseLeave={() => setHover(null)}>
       <svg width={largura} height={total} role="img" aria-label="Entradas, saídas e saldo por período" style={{ display: 'block' }}>
         <defs>
           {[
