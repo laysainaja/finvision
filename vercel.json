@@ -4,7 +4,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "regions": ["gru1"],
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api" }],
+  "rewrites": [
+    { "source": "/pessoal", "destination": "https://finvision-pf.vercel.app/pessoal/" },
+    { "source": "/pessoal/:path*", "destination": "https://finvision-pf.vercel.app/pessoal/:path*" },
+    { "source": "/api/(.*)", "destination": "/api" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

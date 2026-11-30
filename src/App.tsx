@@ -131,6 +131,17 @@ function useRota(): Rota {
   return rota;
 }
 
+// Finvision Pessoal (outro projeto, aberto em /pessoal pelo mesmo endereço): por enquanto só para estes e-mails.
+const ACESSO_PESSOAL = ['laysainaja@thunderlabs.com.br'];
+function BotaoPessoal({ email }: { email?: string | null }) {
+  if (!email || !ACESSO_PESSOAL.includes(email.toLowerCase())) return null;
+  return (
+    <a className="btn btn-sm" href="/pessoal/" title="Suas finanças pessoais (Finvision Pessoal)">
+      Pessoal
+    </a>
+  );
+}
+
 function Layout() {
   const rota = useRota();
   const { empresas, empresa, setEmpresaId, contas } = useEmpresa();
@@ -200,6 +211,7 @@ function Layout() {
             {podeCriarEmpresa && <option value="nova">+ Nova empresa…</option>}
           </select>
           <span className="muted small" style={{ marginLeft: 'auto' }}>{session?.user.email}</span>
+          <BotaoPessoal email={session?.user.email} />
           <button className="btn btn-sm" onClick={sair}>Sair</button>
         </header>
         <main className="content">
@@ -279,6 +291,7 @@ function Layout() {
           <span className={'badge badge-segmento-' + empresa.segmento} title="Segmento da empresa">{NOME_SEGMENTO[empresa.segmento]}</span>
           {empresa.documento && <span className="muted small">{empresa.documento}</span>}
           <span className="muted small" style={{ marginLeft: 'auto' }}>{session?.user.email}</span>
+          <BotaoPessoal email={session?.user.email} />
           <button className="btn btn-sm" onClick={sair}>Sair</button>
         </header>
         {/* key: ao trocar de empresa, a página é remontada e os filtros/estado começam do zero */}
