@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
-import { api, qs, useApi } from '../lib/api';
+import { qs, useApi } from '../lib/api';
 import { useEmpresa } from '../lib/empresa';
 import { addMeses, brl, dataBR, fimMes, hoje, inicioMes, mesCurto, num } from '../lib/format';
 import { exportarCSV, pctCSV } from '../lib/exportar';
 import type { AgruparAnalise, Regime, RelatorioAnalise, RelatorioDRE, RelatorioVencidos, TipoLancamento } from '../types';
-import { Icon, Modal, useAcao } from '../components/ui';
+import { Icon, Modal } from '../components/ui';
 import { SeletorPeriodo, periodoDe, nomePeriodo, type Periodo as PeriodoSel } from '../components/SeletorPeriodo';
 import { TopoRelatorio } from '../components/LogoEmpresa';
 
@@ -463,12 +463,9 @@ function TabelaParticipacao({ titulo, coluna, itens, total, cor }: { titulo: str
 export function RelatorioMensal() {
   const { base, versao, empresa } = useEmpresa();
   const [periodo, setPeriodo] = useState<PeriodoSel>(() => periodoDe('mes'));
-  const { data, erro, recarregar } = useApi<RelMensal>(`${base}/relatorios/mensal${qs({ de: periodo.de, ate: periodo.ate, v: versao })}`);
-  const acao = useAcao();
+  const { data, erro } = useApi<RelMensal>(`${base}/relatorios/mensal${qs({ de: periodo.de, ate: periodo.ate, v: versao })}`);
+  // Empresa configurada para "receita só de nova venda" (ex.: Thunder): o card e a receita por cliente mostram só isso.
   const nomeReceitas = data?.so_nova_venda ? 'Receitas de nova venda' : 'Receitas realizadas';
-  const alternarNova = async (v: boolean) => {
-    if (await acao(() => api.put(`${base}/relatorios/mensal/config`, { so_nova_venda: v }), v ? 'Receita do relatório semanal: só nova venda.' : 'Receita do relatório semanal: todas.')) recarregar();
-  };
   const exportar = () => data && exportarCSV(`Relatório semanal ${empresa?.nome} ${data.de} a ${data.ate}`, ['', 'Lançamentos', 'Valor (R$)'], [
     [nomeReceitas, data.n_receitas, data.receitas], ['Despesas realizadas', data.n_despesas, data.despesas], ['Total do período', null, data.total], [],
     [data.so_nova_venda ? 'RECEITA POR CLIENTE (só nova venda)' : 'RECEITA POR CLIENTE'], ...data.clientes.map((c) => [c.nome, c.n, c.total]), [],
@@ -493,11 +490,6 @@ export function RelatorioMensal() {
       <div className="card">
         <div className="toolbar">
           <SeletorPeriodo valor={periodo} onChange={setPeriodo} />
-          {data && (
-            <label className="check" title="Vale só para esta empresa e fica salvo">
-              <input type="checkbox" checked={data.so_nova_venda} onChange={(e) => alternarNova(e.target.checked)} /> Receita: só nova venda
-            </label>
-          )}
           <button className="btn" style={{ marginLeft: 'auto' }} onClick={baixarPDF} disabled={!data}><Icon name="extrato" /> Baixar PDF</button>
           <button className="btn" onClick={exportar} disabled={!data}><Icon name="upload" /> Exportar planilha</button>
         </div>
@@ -505,7 +497,7 @@ export function RelatorioMensal() {
         {data && (
           <div className="cartoes-extrato rel-cartoes ltv-cartoes">
             <div className="cartao-extrato"><span className="kpi-label">Saldo em caixa (R$)</span><span className={'cartao-valor num ' + (data.caixa < 0 ? 'alerta' : '')}>{brl(data.caixa)}</span><span className="small muted">em {dataBR(data.referencia)} · {data.contas.length} conta(s)</span></div>
-            <div className="cartao-extrato"><span className="kpi-label">{nomeReceitas} (R$)</span><span className="cartao-valor num entrada">{brl(data.receitas)}</span><span className="small muted">{data.n_receitas} recebimento(s){data.so_nova_venda ? ' · recorrente e avulsa fora' : ''}</span></div>
+            <div className="cartao-extrato"><span className="kpi-label">{nomeReceitas} (R$)</span><span className="cartao-valor num entrada">{brl(data.receitas)}</span><span className="small muted">{data.n_receitas} recebimento(s)</span></div>
             <div className="cartao-extrato"><span className="kpi-label">Despesas realizadas (R$)</span><span className="cartao-valor num saida">{brl(data.despesas)}</span><span className="small muted">{data.n_despesas} pagamento(s)</span></div>
             <div className="cartao-extrato total"><span className="kpi-label">Total do período (R$)</span><span className={'cartao-valor num ' + (data.total < 0 ? 'alerta' : '')}>{brl(data.total)}</span><span className="small muted">receitas − despesas</span></div>
           </div>
