@@ -510,6 +510,8 @@ td > .barra-h-trilho { display: block; min-width: 80px; }
   @page { size: A4; margin: 12mm; }
   body { background: #fff !important; }
   .sidebar, .topbar, .toolbar .btn, .soma-barra, .seletor-periodo, .btn, .toasts { display: none !important; }
+  /* A folha A4 é estreita e cai na regra de tela pequena: o fundo escuro da gaveta do menu não pode ir para o PDF. */
+  .menu-fundo, .btn-menu { display: none !important; }
   .app, .main { display: block !important; }
   .content { max-width: none !important; padding: 0 !important; }
   /* O conteúdo segue de uma página para a outra (sem pular um card inteiro e deixar espaço em branco);
