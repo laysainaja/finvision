@@ -426,7 +426,7 @@ export function Vencidos() {
 // ---------- Relatório do mês (realizado) ----------
 
 interface RelMensal {
-  de: string; ate: string; so_nova_venda: boolean; receitas: number; despesas: number; total: number; n_receitas: number; n_despesas: number;
+  de: string; ate: string; so_nova_venda: boolean; pagamentos_por: 'categoria' | 'centro_custo'; receitas: number; despesas: number; total: number; n_receitas: number; n_despesas: number;
   clientes: { nome: string; total: number; n: number }[]; pagamentos: { nome: string; total: number; n: number }[];
   referencia: string; caixa: number; contas: { nome: string; saldo: number }[];
   inadimplencia: number; inadimplentes: { nome: string; total: number; n: number; maior_atraso: number }[];
@@ -469,7 +469,7 @@ export function RelatorioMensal() {
   const exportar = () => data && exportarCSV(`Relatório semanal ${empresa?.nome} ${data.de} a ${data.ate}`, ['', 'Lançamentos', 'Valor (R$)'], [
     [nomeReceitas, data.n_receitas, data.receitas], ['Despesas realizadas', data.n_despesas, data.despesas], ['Total do período', null, data.total], [],
     [data.so_nova_venda ? 'RECEITA POR CLIENTE (só nova venda)' : 'RECEITA POR CLIENTE'], ...data.clientes.map((c) => [c.nome, c.n, c.total]), [],
-    ['ANÁLISE DE PAGAMENTOS (por categoria)'], ...data.pagamentos.map((c) => [c.nome, c.n, c.total]), [],
+    [`ANÁLISE DE PAGAMENTOS (por ${data.pagamentos_por === 'centro_custo' ? 'centro de custo' : 'categoria'})`], ...data.pagamentos.map((c) => [c.nome, c.n, c.total]), [],
     [`SALDO EM CAIXA em ${dataBR(data.referencia)}`, null, data.caixa], ...data.contas.map((c) => [c.nome, null, c.saldo]), [],
     [`INADIMPLÊNCIA em ${dataBR(data.referencia)} (cobranças vencidas)`, null, data.inadimplencia],
     ...data.inadimplentes.map((c) => [`${c.nome} (maior atraso: ${c.maior_atraso} dias)`, c.n, c.total]),
@@ -506,7 +506,8 @@ export function RelatorioMensal() {
       {data && (
         <>
           <TabelaParticipacao titulo={data.so_nova_venda ? 'Receita por cliente (nova venda)' : 'Receita por cliente'} coluna="Cliente" itens={data.clientes} total={data.receitas} cor="var(--serie-entrada)" />
-          <TabelaParticipacao titulo="Análise de pagamentos" coluna="Categoria" itens={data.pagamentos} total={data.despesas} cor="var(--serie-saida)" />
+          <TabelaParticipacao titulo={data.pagamentos_por === 'centro_custo' ? 'Análise de pagamentos por centro de custo' : 'Análise de pagamentos'}
+            coluna={data.pagamentos_por === 'centro_custo' ? 'Centro de custo' : 'Categoria'} itens={data.pagamentos} total={data.despesas} cor="var(--serie-saida)" />
           <div className="card">
             <div className="card-header"><h2>Inadimplência</h2><span className="muted small">cobranças vencidas em {dataBR(data.referencia)} · {brl(data.inadimplencia)}</span></div>
             {data.inadimplentes.length === 0 ? <div className="vazio">Nenhuma cobrança vencida. 🎉</div> : (

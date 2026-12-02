@@ -117,6 +117,10 @@ exception when duplicate_object then null; end $$;
 create index if not exists ix_empresas_escritorio on empresas (escritorio_id);
 -- Relatório semanal: quando ligado, a receita conta só nova venda (tipo_receita = 'nova'). Vale por empresa.
 alter table empresas add column if not exists semanal_so_nova_venda boolean not null default false;
+-- Relatório semanal: a análise de pagamentos agrupa por categoria (padrão) ou por centro de custo. Vale por empresa.
+alter table empresas add column if not exists semanal_pagamentos_por text not null default 'categoria';
+alter table empresas drop constraint if exists empresas_semanal_pagamentos_por_check;
+alter table empresas add constraint empresas_semanal_pagamentos_por_check check (semanal_pagamentos_por in ('categoria', 'centro_custo'));
 
 -- Linha da DRE onde cada categoria entra (receita bruta, deduções, custos, despesas operacionais, financeiras, outras).
 -- "fora_resultado": transferências entre contas, empréstimos e aportes. Mexem no saldo, mas não entram na DRE nem no Forecast.
