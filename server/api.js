@@ -17,6 +17,7 @@ import { asaasRouter, webhookAsaas } from './asaas.js';
 import { folhaRouter } from './folha.js';
 import { markupRouter } from './markup.js';
 import { cmvRouter } from './cmv.js';
+import { cartoesRouter, vencimentoFatura } from './cartoes.js';
 
 export const api = express.Router();
 
@@ -354,7 +355,7 @@ e.get('/lancamentos', async (req, res) => {
 
 e.get('/lancamentos/:id', async (req, res) => res.json(await buscarLancamento(req.params.id, req.eid)));
 
-async function lerLancamento(body, eid) {
+async function lerLancamento(body, eid, atual = null) {
   const l = {
     tipo: body.tipo,
     descricao: optText(body.descricao),
@@ -369,6 +370,22 @@ async function lerLancamento(body, eid) {
     forma_pagamento: optText(body.forma_pagamento),
     data_prevista: body.data_prevista || null,
   };
+  // Compra no cartão de crédito: o vencimento é o da fatura (pela data da compra) e a conta é a que paga o cartão.
+  // Na edição, só recalcula se o cartão ou a data da compra mudaram (parcela N fica na fatura N).
+  l.cartao_id = body.tipo === 'pagar' ? optId(body.cartao_id) : null;
+  l.data_compra = null;
+  let cartao = null;
+  if (l.cartao_id) {
+    cartao = await get('SELECT * FROM cartoes WHERE id = :id AND empresa_id = :eid', { id: l.cartao_id, eid });
+    check(cartao, 'Cartão inválido.');
+    check(isDate(body.data_compra), 'Informe a data da compra no cartão.');
+    l.data_compra = body.data_compra;
+    const mudou = !atual || Number(atual.cartao_id) !== Number(l.cartao_id) || String(atual.data_compra ?? '') !== l.data_compra;
+    if (mudou) l.vencimento = vencimentoFatura(cartao, l.data_compra, Math.max(0, (atual?.parcela ?? 1) - 1));
+    l.conta_bancaria_id = l.conta_bancaria_id ?? cartao.conta_bancaria_id;
+    l.forma_pagamento = 'Cartão de crédito';
+  }
+  Object.defineProperty(l, 'cartao', { value: cartao, enumerable: false }); // para as parcelas, sem ir para o banco
   check(l.forma_pagamento === null || FORMAS_PAGAMENTO.includes(l.forma_pagamento), 'Forma de pagamento inválida.');
   check(l.data_prevista === null || isDate(l.data_prevista), 'Data prevista inválida.');
   check(['pagar', 'receber'].includes(l.tipo), 'Tipo inválido.');
@@ -413,14 +430,14 @@ async function sugerirTipoReceita(eid, contatoId, vencimento, n, modo, descricao
 
 const INSERT_LANC = `INSERT INTO lancamentos
   (empresa_id, tipo, descricao, contato, contato_id, tipo_receita, categoria_id, conta_bancaria_id, valor, vencimento, documento, observacao,
-   data_pagamento, valor_pago, origem_baixa, grupo_parcelas, parcela, total_parcelas, restante_de, transferencia_id, centro_custo, forma_pagamento, data_prevista)
+   data_pagamento, valor_pago, origem_baixa, grupo_parcelas, parcela, total_parcelas, restante_de, transferencia_id, centro_custo, forma_pagamento, data_prevista, cartao_id, data_compra)
   VALUES (:empresa_id, :tipo, :descricao, :contato, :contato_id, :tipo_receita, :categoria_id, :conta_bancaria_id, :valor, :vencimento, :documento, :observacao,
-   :data_pagamento, :valor_pago, :origem_baixa, :grupo_parcelas, :parcela, :total_parcelas, :restante_de, :transferencia_id, :centro_custo, :forma_pagamento, :data_prevista)
+   :data_pagamento, :valor_pago, :origem_baixa, :grupo_parcelas, :parcela, :total_parcelas, :restante_de, :transferencia_id, :centro_custo, :forma_pagamento, :data_prevista, :cartao_id, :data_compra)
   RETURNING id`;
 
 export async function inserirLancamento(l) {
   const r = await get(INSERT_LANC, {
-    contato_id: null, tipo_receita: null, data_pagamento: null, valor_pago: null, origem_baixa: null, grupo_parcelas: null, parcela: null, total_parcelas: null, restante_de: null, transferencia_id: null, centro_custo: null, forma_pagamento: null, data_prevista: null,
+    contato_id: null, tipo_receita: null, data_pagamento: null, valor_pago: null, origem_baixa: null, grupo_parcelas: null, parcela: null, total_parcelas: null, restante_de: null, transferencia_id: null, centro_custo: null, forma_pagamento: null, data_prevista: null, cartao_id: null, data_compra: null,
     ...l,
   });
   return r.id;
@@ -455,7 +472,8 @@ e.post('/lancamentos', async (req, res) => {
           tipo_receita: tipoReceita(i),
           empresa_id: req.eid,
           valor: valorParcela + (i === 0 ? resto : 0),
-          vencimento: addMonths(base.vencimento, i),
+          // No cartão, cada parcela cai numa fatura (mesma regra de fechamento); fora dele, mês a mês.
+          vencimento: base.cartao ? vencimentoFatura(base.cartao, base.data_compra, i) : addMonths(base.vencimento, i),
           grupo_parcelas: grupo,
           parcela: n > 1 ? i + 1 : null,
           total_parcelas: n > 1 ? n : null,
@@ -535,7 +553,7 @@ e.post('/transferencias', async (req, res) => {
 e.put('/lancamentos/:id', async (req, res) => {
   const atual = await buscarLancamento(req.params.id, req.eid);
   check(!atual.transferencia_id, 'Transferência não se edita: exclua e lance de novo.');
-  const { tipo, ...l } = await lerLancamento({ ...req.body, tipo: atual.tipo }, req.eid);
+  const { tipo, ...l } = await lerLancamento({ ...req.body, tipo: atual.tipo }, req.eid, atual);
   if (atual.data_pagamento) check(l.conta_bancaria_id, 'Lançamento pago precisa de conta bancária.');
   // Sem escolha explícita, mantém o tipo de receita que já estava.
   if (atual.tipo === 'receber' && !l.tipo_receita) l.tipo_receita = atual.tipo_receita;
@@ -543,7 +561,8 @@ e.put('/lancamentos/:id', async (req, res) => {
     `UPDATE lancamentos SET descricao = :descricao, contato = :contato, contato_id = :contato_id, tipo_receita = :tipo_receita,
        categoria_id = :categoria_id, conta_bancaria_id = :conta_bancaria_id,
        valor = :valor, vencimento = :vencimento, documento = :documento, observacao = :observacao,
-       centro_custo = :centro_custo, forma_pagamento = :forma_pagamento, data_prevista = :data_prevista
+       centro_custo = :centro_custo, forma_pagamento = :forma_pagamento, data_prevista = :data_prevista,
+       cartao_id = :cartao_id, data_compra = :data_compra
      WHERE id = :id AND empresa_id = :eid`,
     { ...l, id: atual.id, eid: req.eid },
   );
@@ -803,6 +822,7 @@ e.use(asaasRouter);
 e.use(folhaRouter);
 e.use(markupRouter);
 e.use(cmvRouter);
+e.use(cartoesRouter);
 
 // ---------- Erros ----------
 

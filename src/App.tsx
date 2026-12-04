@@ -18,6 +18,7 @@ import { NOME_SEGMENTO, type Empresa } from './types';
 import { ProvisaoFolha } from './pages/ProvisaoFolha';
 import { MarkupDiario } from './pages/MarkupDiario';
 import { CmvSemanal } from './pages/CmvSemanal';
+import { Cartoes } from './pages/Cartoes';
 import { Analise, DRE, LtvClientes, RELATORIOS, ReceitaPorTipo, RelatorioMensal, Vencidos, relatoriosDoSegmento } from './pages/Relatorios';
 import { Contatos } from './pages/Contatos';
 import { Forecast } from './pages/Forecast';
@@ -37,6 +38,7 @@ function montarMenu(segmento: 'servico' | 'produto'): Secao[] {
         { id: 'extrato', label: 'Extrato de movimentações', icon: 'extrato' },
         { id: 'receber', label: 'Contas a receber', icon: 'receber' },
         { id: 'pagar', label: 'Contas a pagar', icon: 'pagar' },
+        { id: 'cartoes', label: 'Cartão de crédito', icon: 'cartao' },
         { id: 'fluxo', label: 'Fluxo de caixa', icon: 'fluxo' },
         { id: 'conciliacao', label: 'Conciliação bancária', icon: 'banco' },
       ],
@@ -58,7 +60,7 @@ function montarMenu(segmento: 'servico' | 'produto'): Secao[] {
     },
   ];
 }
-const ROTAS = ['painel', 'extrato', 'receber', 'pagar', 'fluxo', 'conciliacao', 'cadastros', 'contatos', 'gestao', 'relatorios', ...RELATORIOS.map((r) => `relatorios/${r.id}`)];
+const ROTAS = ['painel', 'extrato', 'receber', 'pagar', 'cartoes', 'fluxo', 'conciliacao', 'cadastros', 'contatos', 'gestao', 'relatorios', ...RELATORIOS.map((r) => `relatorios/${r.id}`)];
 type Rota = string;
 // Relatórios que repetiam outro (links antigos levam ao equivalente).
 const ANTIGAS: Record<string, string> = { 'relatorios/clientes': 'relatorios/recebimentos', 'relatorios/fornecedores': 'relatorios/pagamentos', 'relatorios/margem': 'relatorios/dre' };
@@ -314,6 +316,7 @@ function Layout() {
           {rotaValida === 'extrato' && <Extrato />}
           {rotaValida === 'receber' && <Lancamentos tipo="receber" />}
           {rotaValida === 'pagar' && <Lancamentos tipo="pagar" />}
+          {rotaValida === 'cartoes' && <Cartoes />}
           {rotaValida === 'fluxo' && <FluxoCaixa />}
           {rotaValida === 'conciliacao' && <Conciliacao />}
           {rotaValida === 'cadastros' && <Cadastros />}

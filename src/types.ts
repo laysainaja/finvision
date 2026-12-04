@@ -255,6 +255,8 @@ export interface Lancamento {
   centro_custo: string | null;
   forma_pagamento: string | null;
   data_prevista: string | null;
+  cartao_id: number | null;
+  data_compra: string | null;
   origem_baixa: 'manual' | 'conciliacao' | null;
   grupo_parcelas: string | null;
   parcela: number | null;
@@ -334,4 +336,31 @@ export interface Fluxo {
   menor_saldo_futuro: { inicio: string; saldo: number } | null;
   periodos: PeriodoFluxo[];
   por_categoria: { categoria_id: number | null; nome: string; tipo: TipoLancamento; realizado: number; previsto: number }[];
+}
+
+/** Cartão de crédito: compras viram contas a pagar que vencem no dia da fatura. */
+export interface Cartao {
+  id: number;
+  nome: string;
+  final: string | null;
+  dia_fechamento: number;
+  dia_vencimento: number;
+  conta_bancaria_id: number | null;
+  conta_nome?: string | null;
+  fornecedor: string | null;
+  contato_id: number | null;
+  ativo: boolean;
+  em_aberto?: number;
+}
+
+export type SituacaoFatura = 'aberta' | 'fechada' | 'vencida' | 'paga';
+export interface Fatura {
+  vencimento: string;
+  fechamento: string;
+  compras: number;
+  compras_em_aberto: number;
+  total: number;
+  em_aberto: number;
+  pago_em: string | null;
+  situacao: SituacaoFatura;
 }

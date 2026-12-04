@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { api, qs, useApi } from '../lib/api';
 import { useEmpresa } from '../lib/empresa';
 import { brl, dataBR, hoje, addMeses } from '../lib/format';
-import type { Contato, Lancamento, TipoLancamento, TipoReceita } from '../types';
+import type { Cartao, Contato, Lancamento, TipoLancamento, TipoReceita } from '../types';
+import { nomeCartao, vencimentoFatura } from '../lib/cartao';
 import { Field, Icon, Modal, MoneyInput, useToast } from './ui';
 
 export const FORMAS_PAGAMENTO = ['Pix', 'Boleto bancário', 'Transferência bancária', 'Cartão de crédito', 'Cartão de débito', 'Dinheiro', 'Débito automático', 'Cheque', 'Outro'];
@@ -35,12 +36,15 @@ export function LancamentoForm({
   tipo,
   lancamento,
   contatos = [],
+  cartaoInicial,
   onClose,
   onSaved,
 }: {
   tipo: TipoLancamento;
   lancamento?: Lancamento;
   contatos?: string[];
+  /** Abrir já como compra neste cartão (aba Cartão de crédito). */
+  cartaoInicial?: number;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -51,6 +55,8 @@ export function LancamentoForm({
   // Sugestões do cadastro de clientes/fornecedores; um nome novo é cadastrado sozinho ao salvar.
   const centros = useApi<{ centros_custo: string[] }>(`${base}/movimentacoes/opcoes`);
   const cadastro = useApi<Contato[]>(`${base}/contatos?tipo=${tipo === 'pagar' ? 'fornecedor' : 'cliente'}`);
+  // Cartões de crédito (só despesas): escolher um faz o vencimento seguir a fatura pela data da compra.
+  const cartoesQ = useApi<Cartao[]>(tipo === 'pagar' ? `${base}/cartoes` : null);
   const sugestoes = [...new Set([...(cadastro.data?.map((c) => c.nome) ?? []), ...contatos])].sort((a, b) => a.localeCompare(b));
   const [f, setF] = useState({
     tipo_receita: (lancamento?.tipo_receita ?? 'auto') as TipoReceita | 'auto',
@@ -69,7 +75,17 @@ export function LancamentoForm({
     repeticao: 'parcelar' as 'parcelar' | 'repetir',
     jaPago: false,
     data_pagamento: lancamento?.vencimento ?? hoje(),
+    cartao_id: (lancamento?.cartao_id ?? cartaoInicial ?? '') as number | '',
+    data_compra: lancamento?.data_compra ?? hoje(),
   });
+  const cartao = cartoesQ.data?.find((c) => c.id === f.cartao_id) ?? null;
+  // Na edição de uma compra já lançada, o vencimento só é recalculado se mudar o cartão ou a data da compra.
+  const cartaoMudou = !lancamento || lancamento.cartao_id !== f.cartao_id || lancamento.data_compra !== f.data_compra;
+  const vencCartao = cartao ? (cartaoMudou ? vencimentoFatura(cartao, f.data_compra, Math.max(0, (lancamento?.parcela ?? 1) - 1)) : lancamento!.vencimento) : null;
+  const escolherCartao = (v: string) => {
+    const c = cartoesQ.data?.find((x) => x.id === Number(v));
+    setF((x) => ({ ...x, cartao_id: v === '' ? '' : Number(v), ...(c && { conta_bancaria_id: c.conta_bancaria_id ?? x.conta_bancaria_id, forma_pagamento: 'Cartão de crédito', jaPago: false }) }));
+  };
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   // A data do pagamento acompanha o vencimento até a pessoa digitar outra.
   const [pagamentoManual, setPagamentoManual] = useState(false);
@@ -89,7 +105,9 @@ export function LancamentoForm({
       categoria_id: f.categoria_id || null,
       conta_bancaria_id: f.conta_bancaria_id || null,
       valor: f.valor,
-      vencimento: f.vencimento,
+      vencimento: vencCartao ?? f.vencimento,
+      cartao_id: cartao ? cartao.id : null,
+      data_compra: cartao ? f.data_compra : null,
       documento: f.documento,
       observacao: f.observacao,
       centro_custo: f.centro_custo,
@@ -191,9 +209,33 @@ export function LancamentoForm({
         <Field label={f.parcelas > 1 && f.repeticao === 'parcelar' ? 'Valor total' : 'Valor'}>
           <MoneyInput value={f.valor} onChange={(v) => set('valor', v)} />
         </Field>
-        <Field label={f.parcelas > 1 ? 'Vencimento da 1ª parcela' : 'Vencimento'}>
-          <input className="input" type="date" value={f.vencimento} onChange={(e) => mudarVencimento(e.target.value)} />
-        </Field>
+        {tipo === 'pagar' && (cartoesQ.data?.length ?? 0) > 0 && (
+          <Field label="Cartão de crédito">
+            <select className="select input" value={f.cartao_id} onChange={(e) => escolherCartao(e.target.value)}>
+              <option value="">Não é compra no cartão</option>
+              {cartoesQ.data!.filter((c) => c.ativo || c.id === f.cartao_id).map((c) => <option key={c.id} value={c.id}>{nomeCartao(c)}</option>)}
+            </select>
+          </Field>
+        )}
+        {cartao ? (
+          <>
+            <Field label="Data da compra">
+              <input className="input" type="date" value={f.data_compra} onChange={(e) => set('data_compra', e.target.value)} />
+            </Field>
+            <Field label={f.parcelas > 1 ? 'Vencimento da 1ª parcela (fatura)' : 'Vencimento (fatura)'}>
+              <input className="input" type="date" value={vencCartao ?? ''} disabled title={`Fecha dia ${cartao.dia_fechamento}, vence dia ${cartao.dia_vencimento}`} />
+            </Field>
+          </>
+        ) : (
+          <Field label={f.parcelas > 1 ? 'Vencimento da 1ª parcela' : 'Vencimento'}>
+            <input className="input" type="date" value={f.vencimento} onChange={(e) => mudarVencimento(e.target.value)} />
+          </Field>
+        )}
+        {cartao && (
+          <div className="full muted small">
+            Fatura do {nomeCartao(cartao)}: fecha dia {cartao.dia_fechamento} e vence dia {cartao.dia_vencimento}. Compra até o fechamento entra na fatura que vence em {dataBR(vencCartao!)}.
+          </div>
+        )}
         <Field label="Conta bancária">
           <select className="select input" value={f.conta_bancaria_id} onChange={(e) => set('conta_bancaria_id', e.target.value === '' ? '' : Number(e.target.value))}>
             <option value="">Não definida</option>
@@ -224,7 +266,7 @@ export function LancamentoForm({
             <Field label="Parcelas / repetições">
               <input className="input" type="number" min={1} max={120} value={f.parcelas} onChange={(e) => set('parcelas', Math.max(1, Math.min(120, Number(e.target.value) || 1)))} />
             </Field>
-            {f.parcelas > 1 ? (
+            {f.parcelas > 1 || cartao ? (f.parcelas > 1 ? (
               <Field label="Como lançar">
                 <select className="select input" value={f.repeticao} onChange={(e) => set('repeticao', e.target.value as 'parcelar' | 'repetir')}>
                   <option value="parcelar">Dividir o valor em {f.parcelas}x</option>
@@ -238,14 +280,14 @@ export function LancamentoForm({
                   Já foi {nomes.feito.toLowerCase()}
                 </label>
               </Field>
-            )}
+            )) : null}
             {f.parcelas > 1 && f.valor > 0 && (
               <div className="full muted small">
-                {f.parcelas}x de {brl(valorParcela)} · de {dataBR(f.vencimento)} a {dataBR(addMeses(f.vencimento, f.parcelas - 1))}
+                {f.parcelas}x de {brl(valorParcela)} · de {dataBR(vencCartao ?? f.vencimento)} a {dataBR(cartao ? vencimentoFatura(cartao, f.data_compra, f.parcelas - 1) : addMeses(f.vencimento, f.parcelas - 1))}{cartao && ' (uma parcela em cada fatura)'}
                 {f.repeticao === 'parcelar' && f.valor % f.parcelas !== 0 && ' (a diferença de centavos fica na 1ª parcela)'}
               </div>
             )}
-            {f.jaPago && f.parcelas === 1 && (
+            {f.jaPago && f.parcelas === 1 && !cartao && (
               <Field label={nomes.data}>
                 <input className="input" type="date" value={f.data_pagamento} onChange={(e) => { setPagamentoManual(true); set('data_pagamento', e.target.value); }} />
               </Field>
@@ -331,7 +373,7 @@ export function ExcluirModal({ lancamento: l, onClose, onDone }: { lancamento: P
 }
 
 /** Baixa (pagamento/recebimento) de um ou vários lançamentos. */
-export function BaixaModal({ lancamentos, onClose, onSaved }: { lancamentos: Lancamento[]; onClose: () => void; onSaved: () => void }) {
+export function BaixaModal({ lancamentos, contaPadrao, titulo, onClose, onSaved }: { lancamentos: Lancamento[]; contaPadrao?: number | null; titulo?: string; onClose: () => void; onSaved: () => void }) {
   const { base, contas } = useEmpresa();
   const toast = useToast();
   const unico = lancamentos.length === 1 ? lancamentos[0] : null;
@@ -344,7 +386,7 @@ export function BaixaModal({ lancamentos, onClose, onSaved }: { lancamentos: Lan
   const [parcial, setParcial] = useState(false);
   const [pagoManual, setPagoManual] = useState<number | null>(null);
   const [vencRestante, setVencRestante] = useState(unico?.vencimento ?? hoje());
-  const [conta, setConta] = useState<number | ''>(unico?.conta_bancaria_id ?? contas.find((c) => c.ativa)?.id ?? '');
+  const [conta, setConta] = useState<number | ''>(unico?.conta_bancaria_id ?? contaPadrao ?? contas.find((c) => c.ativa)?.id ?? '');
   const { salvando, erro, salvar } = useSalvar();
   const total = lancamentos.reduce((s, l) => s + l.valor, 0);
   // Valor pago: original + juros + multa − desconto, a menos que a pessoa digite outro (no parcial, digita quanto pagou agora).
@@ -371,7 +413,7 @@ export function BaixaModal({ lancamentos, onClose, onSaved }: { lancamentos: Lan
 
   return (
     <Modal
-      titulo={unico ? `${nomes.acao}: ${unico.descricao}` : `${nomes.acao} ${lancamentos.length} lançamentos`}
+      titulo={titulo ?? (unico ? `${nomes.acao}: ${unico.descricao}` : `${nomes.acao} ${lancamentos.length} lançamentos`)}
       onClose={onClose}
       rodape={
         <>

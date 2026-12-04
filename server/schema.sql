@@ -351,3 +351,24 @@ alter table colaboradores enable row level security;
 alter table colaborador_brutos enable row level security;
 alter table cmv_semanas enable row level security;
 alter table cmv_itens enable row level security;
+
+-- Cartão de crédito: cada compra é uma despesa (com categoria) que vence no dia da fatura.
+-- Compra até o dia de fechamento entra na fatura que fecha naquele mês; depois dele, na do mês seguinte.
+create table if not exists cartoes (
+  id bigint generated always as identity primary key,
+  empresa_id bigint not null references empresas(id) on delete cascade,
+  nome text not null,
+  final text,
+  dia_fechamento integer not null check (dia_fechamento between 1 and 31),
+  dia_vencimento integer not null check (dia_vencimento between 1 and 31),
+  conta_bancaria_id bigint references contas_bancarias(id) on delete set null,
+  fornecedor text,
+  contato_id bigint references contatos(id) on delete set null,
+  ativo boolean not null default true,
+  criado_em timestamptz not null default now()
+);
+create index if not exists ix_cartoes_empresa on cartoes (empresa_id);
+alter table cartoes enable row level security;
+alter table lancamentos add column if not exists cartao_id bigint references cartoes(id) on delete set null;
+alter table lancamentos add column if not exists data_compra date;
+create index if not exists ix_lanc_cartao on lancamentos (cartao_id, vencimento) where cartao_id is not null;
