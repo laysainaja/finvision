@@ -10,6 +10,7 @@ import { SeletorPeriodo, periodoDe, type Periodo } from '../components/SeletorPe
 import { FiltroCategorias, SEM_CATEGORIA } from '../components/FiltroCategorias';
 import { MaisFiltros, filtrosVazios, contarFiltros, paramsFiltros, OPCOES_TIPO, OPCOES_SITUACAO, type FiltrosExtras } from '../components/MaisFiltros';
 import { FiltroChecklist } from '../components/FiltroChecklist';
+import { EditarLoteModal, ForaDoLoteModal, excluirLote, type Ignorado } from '../components/EditarLote';
 
 const SITUACAO: Record<SituacaoExtrato, { label: string; classe: string }> = {
   recebido: { label: 'Recebido', classe: 'badge-pago' },
@@ -100,6 +101,8 @@ export function Extrato() {
   // Cartão clicado: filtra a lista sem mudar os números dos cartões (esses só mudam pelos filtros).
   const [cartao, setCartao] = useState<string | null>(null);
   const [excluindo, setExcluindo] = useState<ItemExtrato | null>(null);
+  const [editarLote, setEditarLote] = useState(false);
+  const [foraDoLote, setForaDoLote] = useState<{ titulo: string; itens: Ignorado[] } | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setQ(busca), 300);
@@ -121,6 +124,18 @@ export function Extrato() {
   const selecao = itens.filter((i) => selecionados.has(i.id));
   const selecaoAbertos = selecao.filter((i) => !i.data_pagamento);
   const totalSelecao = selecao.reduce((s, i) => s + i.valor_extrato, 0);
+  const loteSelecao = selecao.map((i) => ({ ...i, valor: Math.abs(i.valor_extrato) }));
+  const contatosLista = useMemo(() => [...new Set(itens.map((i) => i.contato).filter(Boolean) as string[])].sort(), [itens]);
+  // Resultado de uma ação em lote: o que ficou de fora aparece numa lista, com o motivo.
+  const aposLote = (titulo: string, ignorados: Ignorado[]) => {
+    setEditarLote(false);
+    if (ignorados.length) setForaDoLote({ titulo, itens: ignorados });
+    recarregar();
+  };
+  const excluirSelecionados = async () => {
+    const r = await excluirLote(base, loteSelecao, acao);
+    if (r) aposLote(`${r.excluidos} excluído(s); estes ficaram de fora`, r.ignorados);
+  };
   const filtrosAtivos = [q, conta].filter(Boolean).length + (ocultas.size ? 1 : 0) + contarFiltros(extras);
 
   // Cartões de resumo: clicar mostra só aquele grupo na lista (clicar de novo desfaz). Os valores seguem só os filtros.
@@ -286,6 +301,8 @@ export function Extrato() {
                 <Icon name="check" /> {selecaoAbertos.length === selecao.length ? 'Baixar selecionados' : `Baixar os ${selecaoAbertos.length} em aberto`}
               </button>
             )}
+            <button className="btn btn-sm" onClick={() => setEditarLote(true)}><Icon name="editar" /> Editar selecionados</button>
+            <button className="btn btn-sm btn-danger" onClick={excluirSelecionados}><Icon name="lixo" /> Excluir selecionados</button>
             <button className="btn btn-ghost btn-sm" onClick={() => setSelecionados(new Set())}>Limpar seleção</button>
           </div>
         )}
@@ -399,6 +416,8 @@ export function Extrato() {
           onDone={() => (setExcluindo(null), recarregar())}
         />
       )}
+      {editarLote && <EditarLoteModal selecao={loteSelecao} contatos={contatosLista} onClose={() => setEditarLote(false)} onDone={aposLote} />}
+      {foraDoLote && <ForaDoLoteModal titulo={foraDoLote.titulo} itens={foraDoLote.itens} onClose={() => setForaDoLote(null)} />}
       {baixa && <BaixaModal lancamentos={baixa as unknown as Lancamento[]} onClose={() => setBaixa(null)} onSaved={concluir} />}
     </>
   );
