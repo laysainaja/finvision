@@ -59,7 +59,8 @@ export function Cartoes() {
                 <span className="muted small">Fatura que vence em {c.fatura_vencimento ? dataBR(c.fatura_vencimento) : '—'}</span>
                 {c.limite !== null && (
                   <span className="muted small">
-                    Limite {brl(c.limite)} · disponível <b className={c.limite - (c.em_aberto ?? 0) < 0 ? 'alerta' : ''}>{brl(c.limite - (c.em_aberto ?? 0))}</b>
+                    {/* Disponível = limite − fatura a pagar (as cobranças dos meses seguintes ainda não ocupam o limite). */}
+                    Limite {brl(c.limite)} · disponível <b className={c.limite - (c.fatura_valor ?? 0) < 0 ? 'alerta' : ''}>{brl(c.limite - (c.fatura_valor ?? 0))}</b>
                   </span>
                 )}
                 <span className="muted small">Fecha dia {c.dia_fechamento} · vence dia {c.dia_vencimento}{c.conta_nome ? ` · paga pela ${c.conta_nome}` : ''}</span>

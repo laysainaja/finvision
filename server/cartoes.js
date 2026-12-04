@@ -86,10 +86,7 @@ function situacaoFatura(cartao, f, dia) {
 
 cartoesRouter.get('/cartoes', async (req, res) => {
   const cartoes = await all(
-    // em_aberto (tudo em aberto, até parcelas futuras) só serve para o limite disponível, como o banco calcula.
-    `SELECT k.*, cb.nome AS conta_nome,
-       COALESCE((SELECT SUM(l.valor) FROM lancamentos l WHERE l.cartao_id = k.id AND l.data_pagamento IS NULL), 0)::bigint AS em_aberto
-     FROM cartoes k LEFT JOIN contas_bancarias cb ON cb.id = k.conta_bancaria_id
+    `SELECT k.*, cb.nome AS conta_nome FROM cartoes k LEFT JOIN contas_bancarias cb ON cb.id = k.conta_bancaria_id
      WHERE k.empresa_id = :eid ORDER BY k.ativo DESC, k.nome`,
     { eid: req.eid },
   );
