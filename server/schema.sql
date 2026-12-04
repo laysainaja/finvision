@@ -368,6 +368,7 @@ create table if not exists cartoes (
   criado_em timestamptz not null default now()
 );
 create index if not exists ix_cartoes_empresa on cartoes (empresa_id);
+alter table cartoes add column if not exists limite bigint check (limite is null or limite >= 0); -- em centavos; opcional
 alter table cartoes enable row level security;
 alter table lancamentos add column if not exists cartao_id bigint references cartoes(id) on delete set null;
 alter table lancamentos add column if not exists data_compra date;

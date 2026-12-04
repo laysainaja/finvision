@@ -351,6 +351,10 @@ export interface Cartao {
   contato_id: number | null;
   ativo: boolean;
   em_aberto?: number;
+  limite: number | null;
+  /** A fatura a pagar (a mais antiga em aberto até a do momento) e quanto falta pagar nela. */
+  fatura_vencimento?: string;
+  fatura_valor?: number;
 }
 
 export type SituacaoFatura = 'aberta' | 'fechada' | 'vencida' | 'paga';

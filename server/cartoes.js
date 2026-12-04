@@ -4,7 +4,7 @@
 // pagar a fatura é dar baixa em todas de uma vez, na conta bancária que paga o cartão.
 import express from 'express';
 import { all, get, hoje, STATUS_SQL } from './db.js';
-import { check, isDate, optText, optId, idParam } from './util.js';
+import { check, isDate, isCents, optText, optId, idParam } from './util.js';
 import { resolverContato } from './contatos.js';
 
 export const cartoesRouter = express.Router({ mergeParams: true });
@@ -52,7 +52,9 @@ async function lerCartao(body, eid) {
     dia_vencimento: Number(body.dia_vencimento),
     conta_bancaria_id: optId(body.conta_bancaria_id),
     ativo: body.ativo !== false,
+    limite: body.limite === null || body.limite === undefined || body.limite === '' || body.limite === 0 ? null : body.limite,
   };
+  check(c.limite === null || (isCents(c.limite) && c.limite > 0), 'Limite inválido.');
   check(c.nome, 'Dê um nome ao cartão (ex.: Nubank PJ).');
   check(c.final === null || /^\d{4}$/.test(c.final), 'Final do cartão: os 4 últimos números.');
   check(Number.isInteger(c.dia_fechamento) && c.dia_fechamento >= 1 && c.dia_fechamento <= 31, 'Dia de fechamento: de 1 a 31.');
@@ -84,20 +86,35 @@ function situacaoFatura(cartao, f, dia) {
 
 cartoesRouter.get('/cartoes', async (req, res) => {
   const cartoes = await all(
+    // em_aberto (tudo em aberto, até parcelas futuras) só serve para o limite disponível, como o banco calcula.
     `SELECT k.*, cb.nome AS conta_nome,
        COALESCE((SELECT SUM(l.valor) FROM lancamentos l WHERE l.cartao_id = k.id AND l.data_pagamento IS NULL), 0)::bigint AS em_aberto
      FROM cartoes k LEFT JOIN contas_bancarias cb ON cb.id = k.conta_bancaria_id
      WHERE k.empresa_id = :eid ORDER BY k.ativo DESC, k.nome`,
     { eid: req.eid },
   );
+  // No topo vai só a fatura a pagar: a mais antiga com compras em aberto até a fatura do momento (parcelas
+  // de faturas futuras ficam de fora). Sem nada em aberto, a fatura do momento (onde cai uma compra de hoje).
+  const dia = hoje();
+  for (const k of cartoes) {
+    const atual = vencimentoFatura(k, dia);
+    const f = await get(
+      `SELECT vencimento::text AS vencimento, SUM(valor)::bigint AS valor FROM lancamentos
+       WHERE cartao_id = :k AND tipo = 'pagar' AND data_pagamento IS NULL AND vencimento <= :atual
+       GROUP BY vencimento ORDER BY vencimento LIMIT 1`,
+      { k: k.id, atual },
+    );
+    k.fatura_vencimento = f?.vencimento ?? atual;
+    k.fatura_valor = Number(f?.valor ?? 0);
+  }
   res.json(cartoes);
 });
 
 cartoesRouter.post('/cartoes', async (req, res) => {
   const c = await lerCartao(req.body, req.eid);
   const r = await get(
-    `INSERT INTO cartoes (empresa_id, nome, final, dia_fechamento, dia_vencimento, conta_bancaria_id, fornecedor, contato_id, ativo)
-     VALUES (:eid, :nome, :final, :dia_fechamento, :dia_vencimento, :conta_bancaria_id, :fornecedor, :contato_id, :ativo) RETURNING *`,
+    `INSERT INTO cartoes (empresa_id, nome, final, dia_fechamento, dia_vencimento, conta_bancaria_id, fornecedor, contato_id, ativo, limite)
+     VALUES (:eid, :nome, :final, :dia_fechamento, :dia_vencimento, :conta_bancaria_id, :fornecedor, :contato_id, :ativo, :limite) RETURNING *`,
     { ...c, eid: req.eid },
   );
   res.status(201).json(r);
@@ -109,7 +126,7 @@ cartoesRouter.put('/cartoes/:id', async (req, res) => {
   const c = await lerCartao(req.body, req.eid);
   const r = await get(
     `UPDATE cartoes SET nome = :nome, final = :final, dia_fechamento = :dia_fechamento, dia_vencimento = :dia_vencimento,
-       conta_bancaria_id = :conta_bancaria_id, fornecedor = :fornecedor, contato_id = :contato_id, ativo = :ativo
+       conta_bancaria_id = :conta_bancaria_id, fornecedor = :fornecedor, contato_id = :contato_id, ativo = :ativo, limite = :limite
      WHERE id = :id AND empresa_id = :eid RETURNING *`,
     { ...c, id: atual.id, eid: req.eid },
   );

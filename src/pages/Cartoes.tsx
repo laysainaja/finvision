@@ -4,7 +4,7 @@ import { useEmpresa } from '../lib/empresa';
 import { brl, dataBR } from '../lib/format';
 import { nomeCartao } from '../lib/cartao';
 import type { Cartao, Contato, Fatura, Lancamento, SituacaoFatura } from '../types';
-import { Field, Icon, Modal, StatusBadge, useAcao } from '../components/ui';
+import { Field, Icon, Modal, MoneyInput, StatusBadge, useAcao } from '../components/ui';
 import { BaixaModal, LancamentoForm } from '../components/LancamentoForms';
 import { PainelPagamentosAsaas, useAsaasPagamentos } from '../components/AsaasPagamentos';
 
@@ -55,7 +55,13 @@ export function Cartoes() {
             {cartoes.map((c) => (
               <button key={c.id} className={'cartao-extrato' + (c.id === selecionado ? ' ativo' : '')} onClick={() => setSelecionado(c.id)}>
                 <span className="kpi-label">{nomeCartao(c)}{!c.ativo && ' · desativado'}</span>
-                <span className="cartao-valor num saida">{brl(c.em_aberto ?? 0)}</span>
+                <span className="cartao-valor num saida">{brl(c.fatura_valor ?? 0)}</span>
+                <span className="muted small">Fatura que vence em {c.fatura_vencimento ? dataBR(c.fatura_vencimento) : '—'}</span>
+                {c.limite !== null && (
+                  <span className="muted small">
+                    Limite {brl(c.limite)} · disponível <b className={c.limite - (c.em_aberto ?? 0) < 0 ? 'alerta' : ''}>{brl(c.limite - (c.em_aberto ?? 0))}</b>
+                  </span>
+                )}
                 <span className="muted small">Fecha dia {c.dia_fechamento} · vence dia {c.dia_vencimento}{c.conta_nome ? ` · paga pela ${c.conta_nome}` : ''}</span>
               </button>
             ))}
@@ -240,6 +246,7 @@ function CartaoForm({ cartao, onClose, onSalvo }: { cartao: Cartao | null; onClo
     conta_bancaria_id: (cartao?.conta_bancaria_id ?? contas.find((c) => c.ativa)?.id ?? '') as number | '',
     fornecedor: cartao?.fornecedor ?? '',
     ativo: cartao?.ativo ?? true,
+    limite: cartao?.limite ?? 0,
   });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const salvar = async () => {
@@ -266,6 +273,7 @@ function CartaoForm({ cartao, onClose, onSalvo }: { cartao: Cartao | null; onClo
       <div className="form-grid">
         <Field label="Nome do cartão"><input className="input" autoFocus value={f.nome} onChange={(e) => set('nome', e.target.value)} placeholder="Ex.: Nubank PJ" /></Field>
         <Field label="Final (4 últimos números)"><input className="input" inputMode="numeric" maxLength={4} value={f.final} onChange={(e) => set('final', e.target.value.replace(/\D/g, ''))} placeholder="Opcional" /></Field>
+        <Field label="Limite do cartão (opcional)"><MoneyInput value={f.limite} onChange={(v) => set('limite', v)} /></Field>
         <Field label="Dia em que a fatura fecha">{dia('dia_fechamento')}</Field>
         <Field label="Dia em que a fatura vence">{dia('dia_vencimento')}</Field>
         <Field label="Conta que paga a fatura">
