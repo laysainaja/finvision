@@ -14,6 +14,8 @@ export interface PagamentoAsaas {
   valor: number | null; data_envio: string | null; autorizado: boolean | null; status_asaas: string | null; erro: string | null;
   descricao: string; contato: string | null; valor_lancamento: number; vencimento: string; data_pagamento: string | null;
   chave_pix: string | null; chave_pix_atual: string | null; tipo_chave_pix_atual: string | null;
+  /** Preenchidos quando o pagamento é a fatura inteira de um cartão (um Pix só para quem recebe a fatura). */
+  cartao_id: number | null; fatura_vencimento: string | null;
 }
 
 const NOME_CHAVE: Record<string, string> = { CPF: 'CPF', CNPJ: 'CNPJ', EMAIL: 'e-mail', PHONE: 'celular', EVP: 'chave aleatória' };
@@ -24,7 +26,8 @@ export function useAsaasPagamentos() {
   const cfg = useApi<Record<string, { pagamentos?: boolean; tem_chave: boolean }>>(`${base}/asaas?v=${versao}`);
   const lista = useApi<PagamentoAsaas[]>(`${base}/asaas/pagamentos?v=${versao}`);
   const contasPagamento = contas.filter((c) => cfg.data?.[c.id]?.pagamentos && cfg.data[c.id].tem_chave);
-  const porLancamento = new Map((lista.data ?? []).map((p) => [p.lancamento_id, p]));
+  // Fatura de cartão fica de fora: ela não é o pagamento daquela compra sozinha.
+  const porLancamento = new Map((lista.data ?? []).filter((p) => !p.cartao_id).map((p) => [p.lancamento_id, p]));
   return { contasPagamento, pagamentos: lista.data ?? [], porLancamento, recarregar: lista.recarregar };
 }
 

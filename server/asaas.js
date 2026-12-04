@@ -339,15 +339,28 @@ asaasRouter.post('/asaas/:conta/sincronizar', async (req, res) => {
 
 // ---------- Pagamentos pelo Asaas ----------
 
-const SQL_PAGAMENTOS = `SELECT p.*, l.descricao, l.valor AS valor_lancamento, l.vencimento, l.data_pagamento, COALESCE(ct.nome, l.contato) AS contato,
+// Fatura de cartão: descrição, valor (o que falta pagar), vencimento e quem recebe vêm da fatura e do cartão.
+const SQL_PAGAMENTOS = `SELECT * FROM (SELECT p.*,
+    CASE WHEN p.cartao_id IS NOT NULL THEN 'Fatura ' || k.nome || COALESCE(' final ' || k.final, '') ELSE l.descricao END AS descricao,
+    CASE WHEN p.cartao_id IS NOT NULL THEN COALESCE(NULLIF(f.aberto, 0), p.valor, 0) ELSE l.valor END AS valor_lancamento,
+    COALESCE(p.fatura_vencimento, l.vencimento)::text AS vencimento,
+    (CASE WHEN p.cartao_id IS NOT NULL THEN f.pago ELSE l.data_pagamento END)::text AS data_pagamento,
+    COALESCE(ct.nome, CASE WHEN p.cartao_id IS NOT NULL THEN k.fornecedor ELSE l.contato END) AS contato,
     ct.chave_pix AS chave_pix_atual, ct.tipo_chave_pix AS tipo_chave_pix_atual, cb.nome AS conta_nome
-  FROM asaas_pagamentos p JOIN lancamentos l ON l.id = p.lancamento_id LEFT JOIN contatos ct ON ct.id = l.contato_id
-  JOIN contas_bancarias cb ON cb.id = p.conta_bancaria_id`;
+  FROM asaas_pagamentos p JOIN lancamentos l ON l.id = p.lancamento_id
+  LEFT JOIN cartoes k ON k.id = p.cartao_id
+  LEFT JOIN LATERAL (
+    SELECT COALESCE(SUM(x.valor) FILTER (WHERE x.data_pagamento IS NULL), 0)::bigint AS aberto,
+      CASE WHEN COUNT(*) > 0 AND bool_and(x.data_pagamento IS NOT NULL) THEN MAX(x.data_pagamento) END AS pago
+    FROM lancamentos x WHERE p.cartao_id IS NOT NULL AND x.cartao_id = p.cartao_id AND x.vencimento = p.fatura_vencimento AND x.tipo = 'pagar'
+  ) f ON true
+  LEFT JOIN contatos ct ON ct.id = CASE WHEN p.cartao_id IS NOT NULL THEN k.contato_id ELSE l.contato_id END
+  JOIN contas_bancarias cb ON cb.id = p.conta_bancaria_id) z`;
 
 // Os pagamentos em andamento e os concluídos nos últimos 30 dias.
 asaasRouter.get('/asaas/pagamentos', async (req, res) => {
   res.json(await all(
-    `${SQL_PAGAMENTOS} WHERE p.empresa_id = :eid AND (p.status <> 'pago' OR l.data_pagamento IS NULL OR l.data_pagamento >= CURRENT_DATE - 30) ORDER BY l.vencimento, p.lancamento_id`,
+    `${SQL_PAGAMENTOS} WHERE z.empresa_id = :eid AND (z.status <> 'pago' OR z.data_pagamento IS NULL OR z.data_pagamento::date >= CURRENT_DATE - 30) ORDER BY z.vencimento, z.lancamento_id`,
     { eid: req.eid },
   ));
 });
@@ -364,22 +377,65 @@ async function lancamentoParaPagar(eid, lancamentoId) {
   return l;
 }
 
+/**
+ * Fatura do cartão: um Pix só, com o total das compras em aberto da fatura, para quem recebe a fatura (o fornecedor
+ * cadastrado no cartão — por ex. o dono do cartão, que paga o banco). As compras seguem com a categoria de cada uma;
+ * a baixa vem pela conciliação ("vários lançamentos"), como nos outros pagamentos pelo Asaas.
+ */
+async function faturaParaPagar(eid, cartaoId, vencimento) {
+  const k = await get(
+    `SELECT k.*, ct.chave_pix, ct.tipo_chave_pix, COALESCE(ct.nome, k.fornecedor) AS contato
+     FROM cartoes k LEFT JOIN contatos ct ON ct.id = k.contato_id WHERE k.id = :id AND k.empresa_id = :eid`,
+    { id: cartaoId, eid },
+  );
+  check(k, 'Cartão não encontrado.', 404);
+  const f = await get(
+    `SELECT MIN(id) AS primeira, COALESCE(SUM(valor), 0)::bigint AS valor, COUNT(*)::int AS n FROM lancamentos
+     WHERE empresa_id = :eid AND cartao_id = :k AND tipo = 'pagar' AND vencimento = :v AND data_pagamento IS NULL`,
+    { eid, k: k.id, v: vencimento },
+  );
+  check(f.n > 0, 'Esta fatura não tem compras em aberto.', 409);
+  check(k.contato_id, `Informe no cadastro do cartão ${k.nome} quem recebe o pagamento da fatura.`);
+  check(k.chave_pix && k.tipo_chave_pix, `Cadastre a chave Pix de ${k.contato} (Clientes e fornecedores) antes de pagar pelo Asaas.`);
+  const [y, m, d] = vencimento.split('-');
+  return {
+    id: Number(f.primeira), valor: Number(f.valor), vencimento, chave_pix: k.chave_pix, tipo_chave_pix: k.tipo_chave_pix, contato: k.contato,
+    descricao: `Fatura ${k.nome}${k.final ? ` final ${k.final}` : ''} - vence ${d}/${m}/${y}`,
+  };
+}
+
 // Preparar: só marca no FinVision (nada vai ao Asaas). Qualquer membro pode preparar.
+// Conta a pagar: { lancamento_id }. Fatura de cartão: { cartao_id, vencimento } (ou o lancamento_id de uma fatura já preparada).
 asaasRouter.post('/asaas/pagamentos', async (req, res) => {
-  const lid = idParam(req.body.lancamento_id);
   const contaId = idParam(req.body.conta_bancaria_id);
   const cfg = await configDaConta(contaId, req.eid);
   check(cfg?.pagamentos, 'Esta conta não está liberada para pagamentos pelo Asaas.');
-  await lancamentoParaPagar(req.eid, lid);
+  let lid = req.body.lancamento_id ? idParam(req.body.lancamento_id) : null;
+  let fatura = null;
+  const jaFatura = lid ? await get('SELECT cartao_id, fatura_vencimento::text AS venc FROM asaas_pagamentos WHERE lancamento_id = :l AND empresa_id = :eid AND cartao_id IS NOT NULL', { l: lid, eid: req.eid }) : null;
+  if (req.body.cartao_id || jaFatura) {
+    const cartaoId = jaFatura ? Number(jaFatura.cartao_id) : idParam(req.body.cartao_id);
+    const venc = jaFatura ? jaFatura.venc : req.body.vencimento;
+    check(isDate(venc), 'Vencimento da fatura inválido.');
+    const pf = await faturaParaPagar(req.eid, cartaoId, venc);
+    // Mesma fatura preparada antes: reaproveita a linha (não cria outra).
+    const existente = await get('SELECT lancamento_id FROM asaas_pagamentos WHERE empresa_id = :eid AND cartao_id = :k AND fatura_vencimento = :v', { eid: req.eid, k: cartaoId, v: venc });
+    lid = existente ? Number(existente.lancamento_id) : pf.id;
+    fatura = { k: cartaoId, v: venc };
+  } else {
+    check(lid, 'Escolha a conta a pagar.');
+    await lancamentoParaPagar(req.eid, lid);
+  }
   const atual = await get('SELECT status FROM asaas_pagamentos WHERE lancamento_id = :l', { l: lid });
   check(!atual || !['enviado', 'pago'].includes(atual.status), 'Este pagamento já foi enviado ao Asaas.', 409);
   await all(
-    `INSERT INTO asaas_pagamentos (lancamento_id, empresa_id, conta_bancaria_id, status) VALUES (:l, :eid, :c, 'preparado')
+    `INSERT INTO asaas_pagamentos (lancamento_id, empresa_id, conta_bancaria_id, status, cartao_id, fatura_vencimento) VALUES (:l, :eid, :c, 'preparado', :k, :fv)
      ON CONFLICT (lancamento_id) DO UPDATE SET conta_bancaria_id = excluded.conta_bancaria_id, status = 'preparado', transfer_id = NULL,
+       cartao_id = excluded.cartao_id, fatura_vencimento = excluded.fatura_vencimento,
        valor = NULL, data_envio = NULL, status_asaas = NULL, autorizado = NULL, erro = NULL, enviado_em = NULL, enviado_por = NULL, preparado_em = now()`,
-    { l: lid, eid: req.eid, c: contaId },
+    { l: lid, eid: req.eid, c: contaId, k: fatura?.k ?? null, fv: fatura?.v ?? null },
   );
-  res.status(201).json({ ok: true });
+  res.status(201).json({ ok: true, lancamento_id: lid });
 });
 
 asaasRouter.delete('/asaas/pagamentos/:lid', async (req, res) => {
@@ -400,7 +456,7 @@ asaasRouter.post('/asaas/pagamentos/:lid/enviar', async (req, res) => {
   check(pg.status === 'preparado', 'Este pagamento não está aguardando envio.', 409);
   const cfg = await configDaConta(pg.conta_bancaria_id, req.eid);
   check(cfg?.pagamentos, 'Esta conta não está liberada para pagamentos pelo Asaas.');
-  const l = await lancamentoParaPagar(req.eid, lid);
+  const l = pg.cartao_id ? await faturaParaPagar(req.eid, Number(pg.cartao_id), String(pg.fatura_vencimento).slice(0, 10)) : await lancamentoParaPagar(req.eid, lid);
   const chave = await lerChave(cfg.conta_bancaria_id);
   check(chave, 'Esta conta ainda não tem a chave de API do Asaas.');
   const data = l.vencimento > hoje() ? l.vencimento : hoje();

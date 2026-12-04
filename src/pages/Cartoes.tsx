@@ -6,6 +6,7 @@ import { nomeCartao } from '../lib/cartao';
 import type { Cartao, Contato, Fatura, Lancamento, SituacaoFatura } from '../types';
 import { Field, Icon, Modal, StatusBadge, useAcao } from '../components/ui';
 import { BaixaModal, LancamentoForm } from '../components/LancamentoForms';
+import { PainelPagamentosAsaas, useAsaasPagamentos } from '../components/AsaasPagamentos';
 
 const SITUACAO: Record<SituacaoFatura, { label: string; classe: string }> = {
   aberta: { label: 'Aberta', classe: 'badge-aberto' },
@@ -90,6 +91,10 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
   const [nova, setNova] = useState(false);
   const [editar, setEditar] = useState<Lancamento | null>(null);
   const [pagar, setPagar] = useState(false);
+  const [pagarAsaas, setPagarAsaas] = useState(false);
+  const asaas = useAsaasPagamentos();
+  // Pix da fatura pelo Asaas (preparado/enviado) desta fatura: aparece aqui, com o OK, como em Contas a pagar.
+  const pixFatura = asaas.pagamentos.filter((p) => p.cartao_id === cartao.id && p.vencimento === venc);
   const concluir = () => { setNova(false); setEditar(null); setPagar(false); recarregar(); };
 
   return (
@@ -103,7 +108,11 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={onEditar}><Icon name="editar" /> Editar cartão</button>
         <button className="btn" onClick={() => setNova(true)}><Icon name="mais" /> Nova compra</button>
-        <button className="btn btn-primary" disabled={!abertas.length} onClick={() => setPagar(true)}><Icon name="check" /> Pagar fatura</button>
+        {asaas.contasPagamento.length > 0 && (
+          <button className="btn" disabled={!abertas.length || pixFatura.some((p) => p.status === 'enviado' || p.status === 'preparado')} onClick={() => setPagarAsaas(true)}
+            title="Um Pix só, com o total em aberto, para quem recebe a fatura"><Icon name="raio" /> Pagar pelo Asaas</button>
+        )}
+        <button className="btn btn-primary" disabled={!abertas.length} onClick={() => setPagar(true)} title="Dar baixa nas compras (já pagou por fora)"><Icon name="check" /> Dar baixa na fatura</button>
       </div>
 
       {fatura && (
@@ -160,13 +169,20 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
         {det.data && !compras.length && <div className="vazio">Nenhuma compra nesta fatura ainda.</div>}
         {(q.erro || det.erro) && <div className="vazio alerta">{q.erro ?? det.erro}</div>}
       </div>
+      {pixFatura.length > 0 && <div style={{ padding: '0 16px 12px' }}><PainelPagamentosAsaas pagamentos={pixFatura} onMudou={() => { asaas.recarregar(); recarregar(); }} /></div>}
       <p className="muted small" style={{ margin: '8px 16px 12px' }}>
-        Pagar a fatura dá baixa em todas as compras em aberto dela, na data e na conta que você escolher. Cada compra continua
-        com a própria categoria nos relatórios. Se o banco cobrar juros ou multa, lance como uma despesa à parte.
+        <b>Pagar pelo Asaas</b> prepara um Pix só, com o total em aberto, para {cartao.fornecedor ?? 'quem recebe a fatura (cadastre no cartão)'};
+        depois do seu OK ele sobe agendado para o vencimento. Quando sair, concilie o movimento do Asaas com as compras da fatura
+        (Conciliação → vários lançamentos). <b>Dar baixa na fatura</b> serve para quando já foi pago por fora.
+        Cada compra continua com a própria categoria nos relatórios.
       </p>
 
       {nova && <LancamentoForm tipo="pagar" cartaoInicial={cartao.id} onClose={() => setNova(false)} onSaved={concluir} />}
       {editar && <LancamentoForm tipo="pagar" lancamento={editar} onClose={() => setEditar(null)} onSaved={concluir} />}
+      {pagarAsaas && (
+        <PixFaturaModal cartao={cartao} vencimento={venc!} total={abertas.reduce((s, l) => s + l.valor, 0)} compras={abertas.length}
+          contas={asaas.contasPagamento} onClose={() => setPagarAsaas(false)} onSalvo={() => { setPagarAsaas(false); asaas.recarregar(); }} />
+      )}
       {pagar && (
         <BaixaModal
           lancamentos={abertas}
@@ -177,6 +193,38 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
         />
       )}
     </div>
+  );
+}
+
+/** Prepara o Pix da fatura inteira pelo Asaas (nada sai ainda: o envio pede o OK do dono). */
+function PixFaturaModal({ cartao, vencimento, total, compras, contas, onClose, onSalvo }: {
+  cartao: Cartao; vencimento: string; total: number; compras: number; contas: { id: number; nome: string }[]; onClose: () => void; onSalvo: () => void;
+}) {
+  const { base } = useEmpresa();
+  const acao = useAcao();
+  const [conta, setConta] = useState(contas[0]?.id ?? 0);
+  const preparar = async () => {
+    if (await acao(() => api.post(`${base}/asaas/pagamentos`, { cartao_id: cartao.id, vencimento, conta_bancaria_id: conta }), 'Pix da fatura preparado. Confira e dê o OK logo abaixo.')) onSalvo();
+  };
+  return (
+    <Modal titulo="Pagar fatura pelo Asaas" onClose={onClose}
+      rodape={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn btn-primary" onClick={preparar} disabled={!cartao.fornecedor}>Preparar Pix</button></>}>
+      <p style={{ marginTop: 0 }}>
+        <b>{nomeCartao(cartao)}</b> · fatura que vence em {dataBR(vencimento)}<br />
+        {compras} compra(s) em aberto · <b className="num">{brl(total)}</b><br />
+        Pix para: <b>{cartao.fornecedor ?? '—'}</b>
+      </p>
+      {!cartao.fornecedor && <div className="erro-box">Informe em "Editar cartão" quem recebe o pagamento da fatura (e cadastre a chave Pix dessa pessoa em Clientes e fornecedores).</div>}
+      <Field label="Pagar pela conta">
+        <select className="select input" value={conta} onChange={(e) => setConta(Number(e.target.value))}>
+          {contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+        </select>
+      </Field>
+      <p className="muted small">
+        Preparar não envia nada. O valor é o total em aberto na hora do envio: se você lançar mais compras nesta fatura antes do OK, ele acompanha.
+        Depois do OK o Pix sobe ao Asaas agendado para o vencimento e só sai quando for aprovado com o token lá.
+      </p>
+    </Modal>
   );
 }
 
@@ -226,8 +274,8 @@ function CartaoForm({ cartao, onClose, onSalvo }: { cartao: Cartao | null; onClo
             {contas.filter((c) => c.ativa || c.id === f.conta_bancaria_id).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
           </select>
         </Field>
-        <Field label="Fornecedor da fatura (banco do cartão)">
-          <input className="input" list="fornecedores-cartao" value={f.fornecedor} onChange={(e) => set('fornecedor', e.target.value)} placeholder="Ex.: Nu Pagamentos" />
+        <Field label="Quem recebe o pagamento da fatura">
+          <input className="input" list="fornecedores-cartao" value={f.fornecedor} onChange={(e) => set('fornecedor', e.target.value)} placeholder="Ex.: dono do cartão (fornecedor)" />
           <datalist id="fornecedores-cartao">{fornecedores.data?.map((c) => <option key={c.id} value={c.nome} />)}</datalist>
         </Field>
         {cartao && (

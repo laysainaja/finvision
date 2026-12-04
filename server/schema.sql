@@ -372,3 +372,7 @@ alter table cartoes enable row level security;
 alter table lancamentos add column if not exists cartao_id bigint references cartoes(id) on delete set null;
 alter table lancamentos add column if not exists data_compra date;
 create index if not exists ix_lanc_cartao on lancamentos (cartao_id, vencimento) where cartao_id is not null;
+-- Fatura do cartão paga pelo Asaas: um Pix só, do total em aberto da fatura, para quem recebe a fatura (fornecedor do
+-- cartão, ex.: o dono do cartão, que paga o banco). A linha fica presa a uma das compras (lancamento_id) só como chave.
+alter table asaas_pagamentos add column if not exists cartao_id bigint references cartoes(id) on delete cascade;
+alter table asaas_pagamentos add column if not exists fatura_vencimento date;
