@@ -121,6 +121,8 @@ alter table empresas add column if not exists semanal_so_nova_venda boolean not 
 alter table empresas add column if not exists semanal_pagamentos_por text not null default 'categoria';
 alter table empresas drop constraint if exists empresas_semanal_pagamentos_por_check;
 alter table empresas add constraint empresas_semanal_pagamentos_por_check check (semanal_pagamentos_por in ('categoria', 'centro_custo'));
+-- Relatório semanal: mostrar ou não o saldo em caixa (a Thunder não mostra). Vale por empresa.
+alter table empresas add column if not exists semanal_mostrar_caixa boolean not null default true;
 
 -- Linha da DRE onde cada categoria entra (receita bruta, deduções, custos, despesas operacionais, financeiras, outras).
 -- "fora_resultado": transferências entre contas, empréstimos e aportes. Mexem no saldo, mas não entram na DRE nem no Forecast.

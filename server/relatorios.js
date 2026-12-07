@@ -220,7 +220,7 @@ relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
   const p = { eid: req.eid, de: req.query.de, ate: req.query.ate };
   // Opção da empresa: receita só de nova venda (recorrente e avulsa ficam fora das receitas, do total e da receita por cliente).
   // e a análise de pagamentos por centro de custo em vez de categoria (configuração da empresa).
-  const cfg = await get('SELECT semanal_so_nova_venda AS nova, semanal_pagamentos_por AS por FROM empresas WHERE id = :eid', { eid: req.eid });
+  const cfg = await get('SELECT semanal_so_nova_venda AS nova, semanal_pagamentos_por AS por, semanal_mostrar_caixa AS caixa FROM empresas WHERE id = :eid', { eid: req.eid });
   const soNova = !!cfg?.nova;
   const porCentro = cfg?.por === 'centro_custo';
   const receitaFiltro = soNova ? "AND (l.tipo <> 'receber' OR l.tipo_receita = 'nova')" : '';
@@ -238,9 +238,10 @@ relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
            COUNT(*) FILTER (WHERE l.tipo = 'receber')::int AS n_receitas, COUNT(*) FILTER (WHERE l.tipo = 'pagar')::int AS n_despesas ${base}`, p),
     all(`SELECT COALESCE(ct.nome, NULLIF(trim(l.contato), ''), 'Sem cliente informado') AS nome, SUM(l.valor_pago)::bigint AS total, COUNT(*)::int AS n
          ${base} AND l.tipo = 'receber' GROUP BY 1 ORDER BY 2 DESC`, p),
-    all(`SELECT ${porCentro ? "COALESCE(NULLIF(trim(l.centro_custo), ''), 'Sem centro de custo')" : "COALESCE(c.nome, 'Sem categoria')"} AS nome,
+    // Por centro de custo, os pagamentos sem centro ficam fora da análise (mas seguem no total de despesas e no resultado).
+    all(`SELECT ${porCentro ? 'trim(l.centro_custo)' : "COALESCE(c.nome, 'Sem categoria')"} AS nome,
            SUM(l.valor_pago)::bigint AS total, COUNT(*)::int AS n
-         ${base} AND l.tipo = 'pagar' GROUP BY 1 ORDER BY 2 DESC`, p),
+         ${base} AND l.tipo = 'pagar' ${porCentro ? "AND NULLIF(trim(l.centro_custo), '') IS NOT NULL" : ''} GROUP BY 1 ORDER BY 2 DESC`, p),
     all(`SELECT cb.nome, (cb.saldo_inicial + COALESCE((
            SELECT SUM(CASE WHEN l.tipo = 'receber' THEN l.valor_pago ELSE -l.valor_pago END) FROM lancamentos l
            WHERE l.conta_bancaria_id = cb.id AND l.data_pagamento BETWEEN cb.data_saldo_inicial AND :ref), 0))::bigint AS saldo
@@ -261,7 +262,7 @@ relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
   }
   res.json({
     de: p.de, ate: p.ate, so_nova_venda: soNova, pagamentos_por: porCentro ? 'centro_custo' : 'categoria', ...totais, total: totais.receitas - totais.despesas, clientes, pagamentos,
-    referencia: ref, caixa: contas.reduce((s, c) => s + c.saldo, 0), contas,
+    referencia: ref, caixa: contas.reduce((s, c) => s + c.saldo, 0), contas, mostrar_caixa: cfg?.caixa !== false,
     inadimplencia: vencidos.reduce((s, l) => s + l.valor, 0), inadimplentes: [...inad.values()].sort((a, b) => b.total - a.total),
   });
 });
