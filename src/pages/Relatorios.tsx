@@ -497,8 +497,9 @@ export function RelatorioMensal() {
         </div>
         {erro && <div className="vazio alerta">{erro}</div>}
         {data && (
-          <div className="cartoes-extrato rel-cartoes ltv-cartoes">
-            {data.mostrar_caixa && <div className="cartao-extrato"><span className="kpi-label">Saldo em caixa (R$)</span><span className={'cartao-valor num ' + (data.caixa < 0 ? 'alerta' : '')}>{brl(data.caixa)}</span><span className="small muted">em {dataBR(data.referencia)} · {data.contas.length} conta(s)</span></div>}
+          // Sem o saldo em caixa ficam 3 cards: 3 colunas, para não sobrar espaço vazio à direita.
+          <div className={'cartoes-extrato rel-cartoes' + (data.mostrar_caixa ? ' ltv-cartoes' : '')}>
+            {data.mostrar_caixa &&<div className="cartao-extrato"><span className="kpi-label">Saldo em caixa (R$)</span><span className={'cartao-valor num ' + (data.caixa < 0 ? 'alerta' : '')}>{brl(data.caixa)}</span><span className="small muted">em {dataBR(data.referencia)} · {data.contas.length} conta(s)</span></div>}
             <div className="cartao-extrato"><span className="kpi-label">{nomeReceitas} (R$)</span><span className="cartao-valor num entrada">{brl(data.receitas)}</span><span className="small muted">{data.n_receitas} recebimento(s)</span></div>
             <div className="cartao-extrato"><span className="kpi-label">Despesas realizadas (R$)</span><span className="cartao-valor num saida">{brl(data.despesas)}</span><span className="small muted">{data.n_despesas} pagamento(s)</span></div>
             <div className="cartao-extrato total"><span className="kpi-label">Total do período (R$)</span><span className={'cartao-valor num ' + (data.total < 0 ? 'alerta' : '')}>{brl(data.total)}</span><span className="small muted">receitas − despesas</span></div>
@@ -509,9 +510,7 @@ export function RelatorioMensal() {
         <>
           <TabelaParticipacao titulo={data.so_nova_venda ? 'Receita por cliente (nova venda)' : 'Receita por cliente'} coluna="Cliente" itens={data.clientes} total={data.receitas} cor="var(--serie-entrada)" />
           <TabelaParticipacao titulo={data.pagamentos_por === 'centro_custo' ? 'Análise de pagamentos por centro de custo' : 'Análise de pagamentos'}
-            coluna={data.pagamentos_por === 'centro_custo' ? 'Centro de custo' : 'Categoria'} itens={data.pagamentos}
-            // Por centro de custo, os sem centro ficam fora da tabela: o AV% é sobre o que está nela.
-            total={data.pagamentos_por === 'centro_custo' ? data.pagamentos.reduce((s, c) => s + c.total, 0) : data.despesas} cor="var(--serie-saida)" />
+            coluna={data.pagamentos_por === 'centro_custo' ? 'Centro de custo' : 'Categoria'} itens={data.pagamentos} total={data.despesas} cor="var(--serie-saida)" />
           <div className="card">
             <div className="card-header"><h2>Inadimplência</h2><span className="muted small">cobranças vencidas em {dataBR(data.referencia)} · {brl(data.inadimplencia)}</span></div>
             {data.inadimplentes.length === 0 ? <div className="vazio">Nenhuma cobrança vencida. 🎉</div> : (
@@ -536,6 +535,7 @@ export function RelatorioMensal() {
       )}
       <p className="muted small" style={{ margin: 0 }}>
         Conta só o que já foi pago ou recebido, na data do pagamento. Toda despesa entra (inclusive empréstimos e reserva); transferências entre as contas da própria empresa ficam de fora, porque se anulam.
+        {data?.pagamentos_por === 'centro_custo' && ' Pagamentos sem centro de custo ficam fora das despesas e do total.'}{' '}
         {data?.mostrar_caixa === false ? 'Inadimplência é do' : 'Saldo em caixa e inadimplência são do'} fim do período (ou de hoje, se o período ainda não acabou): inadimplência = recebimentos vencidos que ainda não tinham sido pagos nessa data.
       </p>
     </>

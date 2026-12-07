@@ -224,11 +224,13 @@ relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
   const soNova = !!cfg?.nova;
   const porCentro = cfg?.por === 'centro_custo';
   const receitaFiltro = soNova ? "AND (l.tipo <> 'receber' OR l.tipo_receita = 'nova')" : '';
+  // Por centro de custo, pagamento sem centro fica fora de tudo (análise, despesas e total), para os números baterem.
+  const despesaFiltro = porCentro ? "AND (l.tipo <> 'pagar' OR NULLIF(trim(l.centro_custo), '') IS NOT NULL)" : '';
   // Sem transferências e sem a categoria "Antecipação" (entra e sai o mesmo valor: só inflaria receitas e despesas).
   // O saldo em caixa continua com tudo, porque é o dinheiro real das contas.
   const base = `FROM lancamentos l LEFT JOIN categorias c ON c.id = l.categoria_id LEFT JOIN contatos ct ON ct.id = l.contato_id
     WHERE l.empresa_id = :eid AND l.data_pagamento BETWEEN :de AND :ate AND l.transferencia_id IS NULL
-      AND COALESCE(c.nome, '') !~* '^\\s*antecipa(ç|c)(ã|a)o\\s*$' ${receitaFiltro}`;
+      AND COALESCE(c.nome, '') !~* '^\\s*antecipa(ç|c)(ã|a)o\\s*$' ${receitaFiltro} ${despesaFiltro}`;
   // Caixa e inadimplência na data de referência: o fim do período (ou hoje, se o período ainda não acabou).
   const h = hoje();
   const ref = p.ate < h ? p.ate : h;
@@ -238,10 +240,9 @@ relatoriosRouter.get('/relatorios/mensal', async (req, res) => {
            COUNT(*) FILTER (WHERE l.tipo = 'receber')::int AS n_receitas, COUNT(*) FILTER (WHERE l.tipo = 'pagar')::int AS n_despesas ${base}`, p),
     all(`SELECT COALESCE(ct.nome, NULLIF(trim(l.contato), ''), 'Sem cliente informado') AS nome, SUM(l.valor_pago)::bigint AS total, COUNT(*)::int AS n
          ${base} AND l.tipo = 'receber' GROUP BY 1 ORDER BY 2 DESC`, p),
-    // Por centro de custo, os pagamentos sem centro ficam fora da análise (mas seguem no total de despesas e no resultado).
     all(`SELECT ${porCentro ? 'trim(l.centro_custo)' : "COALESCE(c.nome, 'Sem categoria')"} AS nome,
            SUM(l.valor_pago)::bigint AS total, COUNT(*)::int AS n
-         ${base} AND l.tipo = 'pagar' ${porCentro ? "AND NULLIF(trim(l.centro_custo), '') IS NOT NULL" : ''} GROUP BY 1 ORDER BY 2 DESC`, p),
+         ${base} AND l.tipo = 'pagar' GROUP BY 1 ORDER BY 2 DESC`, p),
     all(`SELECT cb.nome, (cb.saldo_inicial + COALESCE((
            SELECT SUM(CASE WHEN l.tipo = 'receber' THEN l.valor_pago ELSE -l.valor_pago END) FROM lancamentos l
            WHERE l.conta_bancaria_id = cb.id AND l.data_pagamento BETWEEN cb.data_saldo_inicial AND :ref), 0))::bigint AS saldo
