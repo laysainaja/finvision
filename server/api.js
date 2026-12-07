@@ -18,6 +18,7 @@ import { folhaRouter } from './folha.js';
 import { markupRouter } from './markup.js';
 import { cmvRouter } from './cmv.js';
 import { cartoesRouter, vencimentoFatura } from './cartoes.js';
+import { enviarLembretesDoDia, previaLembrete, enviarTeste, diasDoLembrete } from './lembretes.js';
 
 export const api = express.Router();
 
@@ -45,6 +46,13 @@ api.get('/saude', async (req, res) => {
 api.get('/convites/:token', infoConvite);
 // Pública: avisos do Asaas (cobrança criada, paga, apagada...), protegidos pelo token da conta.
 api.post('/integracoes/asaas/webhook/:conta', webhookAsaas);
+// Rotina diária dos lembretes de contas a pagar (chamada pelo agendador da Vercel, ver vercel.json). Se CRON_SECRET
+// existir na Vercel, só aceita a chamada com esse segredo; sem ele, é segura de repetir (um e-mail por pessoa por dia).
+api.get('/cron/lembretes', async (req, res) => {
+  const segredo = process.env.CRON_SECRET;
+  check(!segredo || req.headers.authorization === `Bearer ${segredo}`, 'Não autorizado.', 401);
+  res.json(await enviarLembretesDoDia());
+});
 
 api.use(autenticar);
 api.use('/convites', conviteRouter);
@@ -823,6 +831,25 @@ e.use(folhaRouter);
 e.use(markupRouter);
 e.use(cmvRouter);
 e.use(cartoesRouter);
+
+// ---------- Lembrete diário por e-mail (configuração, prévia e teste) ----------
+e.get('/lembretes', async (req, res) => {
+  const cfg = await get('SELECT lembrete_ativo AS ativo, lembrete_dias AS dias FROM empresas WHERE id = :eid', { eid: req.eid });
+  res.json({ ...cfg, ...(await previaLembrete(req.eid)) });
+});
+e.put('/lembretes', async (req, res) => {
+  check(req.papel === 'dono', 'Só o dono pode mudar os lembretes da empresa.', 403);
+  check(typeof req.body.ativo === 'boolean', 'Informe se o lembrete fica ligado.');
+  await all('UPDATE empresas SET lembrete_ativo = :ativo, lembrete_dias = :dias WHERE id = :eid', {
+    ativo: req.body.ativo, dias: diasDoLembrete(req.body.dias), eid: req.eid,
+  });
+  res.json({ ok: true });
+});
+e.post('/lembretes/teste', async (req, res) => {
+  const u = await get('SELECT email FROM auth.users WHERE id = :uid', { uid: req.userId });
+  check(u?.email, 'Seu login não tem e-mail para receber o teste.');
+  res.json(await enviarTeste(req.eid, u.email));
+});
 
 // ---------- Erros ----------
 

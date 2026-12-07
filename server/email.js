@@ -99,3 +99,55 @@ export function emailConvite({ empresa, convidadoPor, papel, link, validoAte }) 
 </body></html>`;
   return { assunto, html, texto };
 }
+
+/**
+ * Lembrete diário de contas a pagar (mesmo modelo do FinVision Pessoal). Cada lista mostra até MAX_LINHAS contas;
+ * o resto vira "e mais N conta(s)", para o e-mail não ficar enorme em empresa com muita coisa atrasada.
+ */
+const MAX_LINHAS = 25;
+export function emailLembrete({ empresa, vencidas, proximas, dias, link, brl, dataBR }) {
+  const total = (l) => l.reduce((s, i) => s + i.valor, 0);
+  const prazo = dias === 1 ? 'amanhã' : `nos próximos ${dias} dias`;
+  const assunto = vencidas.length
+    ? `${empresa}: ${vencidas.length} conta(s) vencida(s) e ${proximas.length} a vencer`
+    : `${empresa}: ${proximas.length} conta(s) a pagar vencem ${dias === 1 ? "até amanhã" : `nos próximos ${dias} dias`}`;
+  const resto = (l) => (l.length > MAX_LINHAS ? l.length - MAX_LINHAS : 0);
+  const linhasTexto = (l) =>
+    l.slice(0, MAX_LINHAS).map((i) => `- ${dataBR(i.data)} · ${i.descricao} · ${brl(i.valor)}`).join('\n') +
+    (resto(l) ? `\n- e mais ${resto(l)} conta(s)` : '');
+  const texto = [
+    `Olá!`, ``,
+    `Este é o lembrete diário do FinVision com as contas a pagar de ${empresa}.`, ``,
+    vencidas.length ? `Vencidas (${brl(total(vencidas))}):\n${linhasTexto(vencidas)}\n` : '',
+    proximas.length ? `Vencem hoje e ${prazo} (${brl(total(proximas))}):\n${linhasTexto(proximas)}\n` : '',
+    `Abra o FinVision para ver os detalhes ou dar baixa: ${link}`,
+  ].filter((l) => l !== '').join('\n');
+  const tabela = (titulo, cor, l) => !l.length ? '' : `
+        <tr><td style="padding:18px 32px 6px;font-size:14px;font-weight:700;color:${cor}">${esc(titulo)} · ${esc(brl(total(l)))}</td></tr>
+        <tr><td style="padding:0 32px">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px">
+            ${l.slice(0, MAX_LINHAS).map((i) => `<tr><td style="padding:8px 0;border-bottom:1px solid #e3e7ed;color:#5b6576;white-space:nowrap">${esc(dataBR(i.data))}</td><td style="padding:8px 10px;border-bottom:1px solid #e3e7ed">${esc(i.descricao)}</td><td align="right" style="padding:8px 0;border-bottom:1px solid #e3e7ed;white-space:nowrap;font-weight:600">${esc(brl(i.valor))}</td></tr>`).join('')}
+            ${resto(l) ? `<tr><td colspan="3" style="padding:8px 0;color:#5b6576;font-size:13px">e mais ${resto(l)} conta(s): veja todas no FinVision</td></tr>` : ''}
+          </table>
+        </td></tr>`;
+  const html = `<!doctype html>
+<html lang="pt-BR"><body style="margin:0;background:#f5f6f8;font-family:Segoe UI,Arial,sans-serif;color:#17202e">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;border:1px solid #e3e7ed">
+        <tr><td style="padding:28px 32px 8px;font-size:18px;font-weight:700;color:#0f766e">FinVision</td></tr>
+        <tr><td style="padding:8px 32px 0;font-size:20px;font-weight:600">Contas a pagar de ${esc(empresa)}</td></tr>
+        ${tabela('Vencidas', '#b91c1c', vencidas)}
+        ${tabela(`Vencem hoje e ${prazo}`, '#a16207', proximas)}
+        <tr><td style="padding:24px 32px">
+          <a href="${esc(link)}" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px">Abrir o FinVision</a>
+        </td></tr>
+        <tr><td style="padding:0 32px 28px;font-size:12px;line-height:1.5;color:#5b6576">
+          Você recebe este lembrete porque faz parte da equipe de ${esc(empresa)} no FinVision. O dono da empresa pode desligar os lembretes na tela Equipe.
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+  return { assunto, html, texto };
+}

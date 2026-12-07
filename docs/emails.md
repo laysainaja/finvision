@@ -57,3 +57,11 @@ Variáveis no `.env` e na Vercel:
 
 O Resend continua como alternativa. Sem domínio verificado ele só entrega para o dono da conta Resend; com domínio
 (ex.: `mail.thunderlabs.com.br` verificado em Resend → Domains), cadastre `EMAIL_FROM` com um endereço desse domínio.
+## Lembrete diário de contas a pagar
+
+Igual ao do FinVision Pessoal. Todo dia às 8h (Brasília) o agendador da Vercel chama `/api/cron/lembretes` (ver `crons` em `vercel.json`, 11h UTC).
+Cada empresa com o lembrete ligado manda, para cada pessoa da equipe (tabela `membros`, donos e membros), as contas a pagar
+vencidas e as que vencem nos próximos dias (padrão 3). Compras no cartão aparecem somadas como "Fatura do cartão X".
+Dias sem contas não geram e-mail; a tabela `lembretes_enviados` garante um e-mail por pessoa, por empresa, por dia.
+Configuração por empresa na tela **Equipe** (ligar/desligar, antecedência, prévia e "Enviar um teste para mim").
+Opcional: `CRON_SECRET` na Vercel, para só o agendador conseguir chamar a rotina.

@@ -100,6 +100,78 @@ function NovoConvite({ onClose, onCriado }: { onClose: () => void; onCriado: (c:
   );
 }
 
+type Lembrete = { ativo: boolean; dias: number; assunto: string; html: string; vazio: boolean; destinatarios: string[] };
+
+/** Lembrete diário de contas a pagar por e-mail: liga/desliga, antecedência, prévia e teste. */
+function LembreteEmail({ souDono }: { souDono: boolean }) {
+  const { base, versao } = useEmpresa();
+  const acao = useAcao();
+  const toast = useToast();
+  const [v, setV] = useState(0);
+  const dados = useApi<Lembrete>(`${base}/lembretes?v=${versao}-${v}`);
+  const [previa, setPrevia] = useState(false);
+  const [testando, setTestando] = useState(false);
+  const d = dados.data;
+  const salvar = async (ativo: boolean, dias: number) => {
+    if (await acao(() => api.put(`${base}/lembretes`, { ativo, dias }), ativo ? 'Lembrete atualizado.' : 'Lembrete desligado.')) setV((x) => x + 1);
+  };
+  const testar = async () => {
+    setTestando(true);
+    try {
+      const r = await api.post<{ enviado: boolean; para?: string; mensagem?: string }>(`${base}/lembretes/teste`);
+      toast(r.enviado ? `Lembrete de teste enviado para ${r.para}.` : r.mensagem ?? 'Não foi possível enviar.', !r.enviado);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setTestando(false);
+    }
+  };
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <div className="card-header">
+        <div>
+          <h2>Lembrete diário por e-mail</h2>
+          <div className="muted small">
+            Todo dia às 8h, cada pessoa da equipe recebe as contas a pagar vencidas e as que vencem nos próximos dias. Dias sem contas não geram e-mail.
+          </div>
+        </div>
+      </div>
+      <div className="card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {dados.erro && <div className="alerta">{dados.erro}</div>}
+        {d && (
+          <>
+            <label className="check">
+              <input type="checkbox" checked={d.ativo} disabled={!souDono} onChange={(e) => salvar(e.target.checked, d.dias)} /> Enviar o lembrete desta empresa
+            </label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className="small">Avisar com</span>
+              <select className="select input" style={{ width: 'auto' }} value={d.dias} disabled={!souDono || !d.ativo}
+                onChange={(e) => salvar(d.ativo, Number(e.target.value))} aria-label="Dias de antecedência">
+                {[1, 2, 3, 5, 7].map((n) => <option key={n} value={n}>{n} dia{n > 1 ? 's' : ''}</option>)}
+              </select>
+              <span className="small">de antecedência</span>
+            </div>
+            <div className="small muted">
+              {d.destinatarios.length ? <>Quem recebe: {d.destinatarios.join(', ')}.</> : 'Ninguém da equipe tem e-mail cadastrado.'}
+              {' '}Hoje: {d.vazio ? 'nenhuma conta para avisar (não sai e-mail).' : <>“{d.assunto}”.</>}
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" onClick={() => setPrevia(true)}>Ver como fica o e-mail de hoje</button>
+              <button className="btn btn-sm" onClick={testar} disabled={testando}>{testando ? 'Enviando…' : 'Enviar um teste para mim'}</button>
+            </div>
+            {!souDono && <div className="small muted">Só o dono da empresa pode ligar, desligar ou mudar a antecedência.</div>}
+          </>
+        )}
+      </div>
+      {previa && d && (
+        <Modal titulo={d.assunto} onClose={() => setPrevia(false)} rodape={<button className="btn btn-primary" onClick={() => setPrevia(false)}>Fechar</button>}>
+          <iframe title="Prévia do e-mail" srcDoc={d.html} sandbox="" style={{ width: '100%', height: 520, border: '1px solid var(--border)', borderRadius: 8 }} />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 export function Equipe() {
   const { base, empresa, versao, recarregar } = useEmpresa();
   const acao = useAcao();
@@ -123,6 +195,7 @@ export function Equipe() {
   };
 
   return (
+    <>
     <div className="card">
       <div className="card-header">
         <div>
@@ -200,5 +273,7 @@ export function Equipe() {
       )}
       {mostrar && empresa && <LinkConvite convite={mostrar} empresa={empresa.nome} onClose={() => setMostrar(null)} />}
     </div>
+    {dados.data && <LembreteEmail souDono={souDono} />}
+    </>
   );
 }

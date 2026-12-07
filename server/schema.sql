@@ -379,3 +379,18 @@ create index if not exists ix_lanc_cartao on lancamentos (cartao_id, vencimento)
 -- cartão, ex.: o dono do cartão, que paga o banco). A linha fica presa a uma das compras (lancamento_id) só como chave.
 alter table asaas_pagamentos add column if not exists cartao_id bigint references cartoes(id) on delete cascade;
 alter table asaas_pagamentos add column if not exists fatura_vencimento date;
+
+-- ===== Lembrete diário de contas a pagar por e-mail (igual ao do Pessoal) =====
+-- Por empresa: ligado ou não e quantos dias de antecedência. Um envio por pessoa, por empresa, por dia.
+alter table empresas add column if not exists lembrete_ativo boolean not null default true;
+alter table empresas add column if not exists lembrete_dias integer not null default 3;
+alter table empresas drop constraint if exists empresas_lembrete_dias_check;
+alter table empresas add constraint empresas_lembrete_dias_check check (lembrete_dias between 1 and 15);
+create table if not exists lembretes_enviados (
+  empresa_id bigint not null references empresas(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  dia date not null,
+  enviado_em timestamptz not null default now(),
+  primary key (empresa_id, user_id, dia)
+);
+alter table lembretes_enviados enable row level security;
