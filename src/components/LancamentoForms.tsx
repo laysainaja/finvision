@@ -266,7 +266,8 @@ export function LancamentoForm({
             <Field label="Parcelas / repetições">
               <input className="input" type="number" min={1} max={120} value={f.parcelas} onChange={(e) => set('parcelas', Math.max(1, Math.min(120, Number(e.target.value) || 1)))} />
             </Field>
-            {f.parcelas > 1 || cartao ? (f.parcelas > 1 ? (
+            {/* "Já foi pago/recebido" só em lançamento único fora do cartão (a compra no cartão é paga pela fatura). */}
+            {f.parcelas > 1 || !cartao ? (f.parcelas > 1 ? (
               <Field label="Como lançar">
                 <select className="select input" value={f.repeticao} onChange={(e) => set('repeticao', e.target.value as 'parcelar' | 'repetir')}>
                   <option value="parcelar">Dividir o valor em {f.parcelas}x</option>
