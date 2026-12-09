@@ -95,6 +95,24 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
   const det = useApi<{ compras: Lancamento[] }>(venc ? `${base}/cartoes/${cartao.id}/fatura?vencimento=${venc}&v=${versao}` : null);
   const compras = det.data?.compras ?? [];
   const abertas = useMemo(() => compras.filter((l) => !l.data_pagamento), [compras]);
+  // Pagamento parcial divide a compra em partes (a paga e o restante em aberto): na fatura, cada compra é uma linha só.
+  const linhas = useMemo(() => {
+    const porId = new Map(compras.map((l) => [l.id, l]));
+    const raiz = (l: Lancamento) => { let r = l; while (r.restante_de && porId.has(r.restante_de)) r = porId.get(r.restante_de)!; return r; };
+    const grupos = new Map<number, Lancamento[]>();
+    for (const l of compras) { const r = raiz(l); grupos.set(r.id, [...(grupos.get(r.id) ?? []), l]); }
+    return [...grupos.values()].map((partes) => {
+      const pagas = partes.filter((p) => p.data_pagamento);
+      const aberta = partes.find((p) => !p.data_pagamento) ?? null;
+      return {
+        principal: partes[0], partes, aberta,
+        valor: partes.reduce((s, p) => s + p.valor, 0), // valor da compra (soma das partes)
+        pago: pagas.reduce((s, p) => s + (p.valor_pago ?? p.valor), 0),
+        falta: partes.filter((p) => !p.data_pagamento).reduce((s, p) => s + p.valor, 0),
+        parcial: pagas.length > 0 && !!aberta,
+      };
+    });
+  }, [compras]);
   const [nova, setNova] = useState(false);
   const [editar, setEditar] = useState<Lancamento | null>(null);
   const [pagar, setPagar] = useState(false);
@@ -126,7 +144,8 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
         <div className="cartoes-extrato">
           <div className="cartao-extrato" style={{ cursor: 'default' }}>
             <span className="kpi-label">Situação</span>
-            <span><span className={'badge ' + SITUACAO[fatura.situacao].classe}>{SITUACAO[fatura.situacao].label}</span>{fatura.pago_em && fatura.situacao === 'paga' && <span className="muted small"> em {dataBR(fatura.pago_em)}</span>}</span>
+            <span><span className={'badge ' + SITUACAO[fatura.situacao].classe}>{SITUACAO[fatura.situacao].label}</span>{fatura.pago_em && fatura.situacao === 'paga' && <span className="muted small"> em {dataBR(fatura.pago_em)}</span>}
+              {fatura.situacao !== 'paga' && fatura.em_aberto < fatura.total && <span className="muted small"> · já pago {brl(fatura.total - fatura.em_aberto)}</span>}</span>
           </div>
           <div className="cartao-extrato" style={{ cursor: 'default' }}>
             <span className="kpi-label">Fecha em</span>
@@ -153,24 +172,31 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
             <tr><th>Compra</th><th>Descrição</th><th>Categoria</th><th>Situação</th><th className="r">Valor (R$)</th></tr>
           </thead>
           <tbody>
-            {compras.map((l) => (
+            {linhas.map(({ principal: l, aberta, valor, pago, falta, parcial }) => (
               <tr key={l.id}>
                 <td className="num">{l.data_compra ? dataBR(l.data_compra) : <span className="muted">—</span>}</td>
                 <td>
                   <div className="desc-principal">
-                    <button type="button" className="desc-link" onClick={() => setEditar(l)} title="Abrir para editar">{l.descricao}</button>
+                    <button type="button" className="desc-link" onClick={() => setEditar(aberta ?? l)} title="Abrir para editar">{l.descricao}</button>
                     {l.total_parcelas && <span className="muted small"> · {l.parcela}/{l.total_parcelas}</span>}
                   </div>
                   <div className="desc-sub">{[l.contato, l.centro_custo].filter(Boolean).join(' · ')}</div>
                 </td>
                 <td>{l.categoria_nome ?? <span className="muted">Sem categoria</span>}</td>
-                <td><StatusBadge status={l.status} /></td>
-                <td className="r num saida">{brl(l.valor_pago ?? l.valor)}</td>
+                <td>
+                  {parcial ? (
+                    <>
+                      <span className={'badge badge-' + aberta!.status}>Pago em parte</span>
+                      <div className="desc-sub">pago <span className="num">{brl(pago)}</span> · falta <span className="num">{brl(falta)}</span></div>
+                    </>
+                  ) : <StatusBadge status={(aberta ?? l).status} />}
+                </td>
+                <td className="r num saida">{brl(parcial ? valor : l.valor_pago ?? l.valor)}</td>
               </tr>
             ))}
           </tbody>
           {compras.length > 0 && (
-            <tfoot><tr><td colSpan={4}>{compras.length} compra(s)</td><td className="r num">{brl(compras.reduce((s, l) => s + (l.valor_pago ?? l.valor), 0))}</td></tr></tfoot>
+            <tfoot><tr><td colSpan={4}>{linhas.length} compra(s)</td><td className="r num">{brl(compras.reduce((s, l) => s + (l.valor_pago ?? l.valor), 0))}</td></tr></tfoot>
           )}
         </table>
         {det.data && !compras.length && <div className="vazio">Nenhuma compra nesta fatura ainda.</div>}

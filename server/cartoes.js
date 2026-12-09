@@ -71,7 +71,7 @@ async function lerCartao(body, eid) {
 
 // Faturas de um cartão: compras agrupadas pelo vencimento.
 const FATURAS_SQL = `
-  SELECT l.vencimento::text AS vencimento, COUNT(*)::int AS compras, SUM(l.valor)::bigint AS total,
+  SELECT l.vencimento::text AS vencimento, COUNT(*) FILTER (WHERE l.restante_de IS NULL)::int AS compras, SUM(l.valor)::bigint AS total,
     COALESCE(SUM(l.valor) FILTER (WHERE l.data_pagamento IS NULL), 0)::bigint AS em_aberto,
     COUNT(*) FILTER (WHERE l.data_pagamento IS NULL)::int AS compras_em_aberto,
     MAX(l.data_pagamento)::text AS pago_em
