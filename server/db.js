@@ -48,6 +48,8 @@ export async function get(texto, params = {}) {
 
 export function transaction(fn) {
   if (!sql) throw new Error(erroConfigBanco);
+  // Já dentro de uma transação (ex.: baixa parcial dentro da baixa em lote): usa a mesma, para tudo ou nada.
+  if (txAtual.getStore()) return fn();
   return sql.begin((tx) => txAtual.run(tx, fn));
 }
 

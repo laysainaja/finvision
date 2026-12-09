@@ -193,6 +193,7 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
       {pagar && (
         <BaixaModal
           lancamentos={abertas}
+          parcialLote
           contaPadrao={cartao.conta_bancaria_id}
           titulo={`Pagar fatura ${nomeCartao(cartao)} · vence ${dataBR(venc!)} · ${brl(abertas.reduce((s, l) => s + l.valor, 0))}`}
           onClose={() => setPagar(false)}

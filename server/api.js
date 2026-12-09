@@ -663,17 +663,38 @@ async function baixar(l, { data_pagamento, valor_pago, conta_bancaria_id, juros 
       categoria_id: l.categoria_id, conta_bancaria_id: l.conta_bancaria_id, valor: l.valor - quitado, vencimento: vencRestante,
       documento: l.documento, observacao: [`Restante do pagamento parcial de ${data_pagamento.split('-').reverse().join('/')}`, l.observacao].filter(Boolean).join(' — '),
       grupo_parcelas: l.grupo_parcelas, parcela: l.parcela, total_parcelas: l.total_parcelas, restante_de: l.id, centro_custo: l.centro_custo, forma_pagamento: l.forma_pagamento,
+      cartao_id: l.cartao_id ?? null, data_compra: l.data_compra ?? null, // compra de cartão: o restante continua na mesma fatura
     });
   });
 }
 
 e.post('/lancamentos/baixa-lote', async (req, res) => {
-  const { ids, data_pagamento, conta_bancaria_id } = req.body;
+  const { ids, data_pagamento, conta_bancaria_id, valor_total } = req.body;
   check(Array.isArray(ids) && ids.length, 'Selecione ao menos um lançamento.');
+  // Sem valor_total: baixa todos pelo valor original. Com valor_total (pagamento parcial, ex.: antecipação de parte
+  // da fatura do cartão): quita do mais antigo para o mais novo; o que não couber fica em aberto, no mesmo vencimento.
+  if (valor_total == null) {
+    await transaction(async () => {
+      for (const id of ids) await baixar(await buscarLancamento(id, req.eid), { data_pagamento, conta_bancaria_id }, req.eid);
+    });
+    return res.json({ ok: true, quantidade: ids.length });
+  }
+  let resta = valor_total;
+  let quantidade = 0;
   await transaction(async () => {
-    for (const id of ids) await baixar(await buscarLancamento(id, req.eid), { data_pagamento, conta_bancaria_id }, req.eid);
+    const ls = [];
+    for (const id of ids) ls.push(await buscarLancamento(id, req.eid));
+    ls.sort((a, b) => String(a.data_compra ?? a.vencimento).localeCompare(String(b.data_compra ?? b.vencimento)) || a.id - b.id);
+    const soma = ls.reduce((s, l) => s + l.valor, 0);
+    check(isCents(resta) && resta > 0 && resta <= soma, `O valor pago precisa ser maior que zero e no máximo ${(soma / 100).toFixed(2).replace('.', ',')}.`);
+    for (const l of ls) {
+      if (resta <= 0) break;
+      if (resta >= l.valor) { await baixar(l, { data_pagamento, conta_bancaria_id }, req.eid); resta -= l.valor; }
+      else { await baixar(l, { data_pagamento, conta_bancaria_id, valor_pago: resta, parcial: true, vencimento_restante: l.vencimento }, req.eid); resta = 0; }
+      quantidade++;
+    }
   });
-  res.json({ ok: true, quantidade: ids.length });
+  res.json({ ok: true, quantidade, parcial: true });
 });
 
 // Edição em lote: só os campos enviados mudam. Datas e conta não mexem no que já foi conferido com o banco
