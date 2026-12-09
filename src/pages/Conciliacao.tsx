@@ -213,7 +213,8 @@ export function Conciliacao() {
   );
 }
 
-type ModoLinha = 'sugestoes' | 'novo' | 'transferencia' | 'buscar' | 'varios';
+type ModoLinha = 'sugestoes' | 'novo' | 'transferencia' | 'buscar' | 'varios' | 'fatura';
+type FaturaAberta = { cartao_id: number; nome: string; final: string | null; vencimento: string; em_aberto: number; compras: number };
 const diaSemana = (iso: string) => {
   const d = new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long' });
   return d.charAt(0).toUpperCase() + d.slice(1);
@@ -262,6 +263,10 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
   const encontrados = useApi<Sugestao[]>(pendente && modo === 'buscar' ? `${base}/extrato/${item.id}/sugestoes${q ? qs({ q, anteriores: 1 }) : '?todos=1&anteriores=1'}` : null);
   const abertos = useApi<Sugestao[]>(pendente && modo === 'varios' ? `${base}/extrato/${item.id}/sugestoes?todos=1` : null);
   const escolhidosVarios = (abertos.data ?? []).filter((l) => varios.has(l.id));
+  // Pagamento de fatura de cartão pela conta (inteira ou parte, ex.: antecipação).
+  const faturas = useApi<FaturaAberta[]>(pendente && item.valor < 0 ? `${base}/extrato/${item.id}/faturas` : null);
+  const [faturaSel, setFaturaSel] = useState('');
+  const fatura = (faturas.data ?? []).find((f) => `${f.cartao_id}|${f.vencimento}` === faturaSel);
   const pagoDe = (l: Sugestao) => (pagosVarios[l.id] === undefined ? l.valor : paraCentavos(pagosVarios[l.id]));
   const somaVarios = escolhidosVarios.reduce((s, l) => s + (Number.isFinite(pagoDe(l)) ? pagoDe(l) : 0), 0);
   const faltaVarios = Math.abs(item.valor) - somaVarios;
@@ -301,6 +306,13 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
   const motivosPossiveis = motivosPara(diferenca);
 
   const conciliar = () => {
+    if (modo === 'fatura') {
+      if (!fatura) return toast('Escolha a fatura que foi paga.', true);
+      if (Math.abs(item.valor) > fatura.em_aberto) return toast('O valor do banco é maior que o aberto nesta fatura.', true);
+      const parcial = Math.abs(item.valor) < fatura.em_aberto;
+      return rodar(() => api.post(`${base}/extrato/${item.id}/conciliar-fatura`, { cartao_id: fatura.cartao_id, vencimento: fatura.vencimento }),
+        parcial ? `Pagamento parcial da fatura conciliado. Continuam em aberto ${brl(fatura.em_aberto - Math.abs(item.valor))}.` : 'Fatura paga e conciliada.');
+    }
     if (modo === 'varios') {
       if (varios.size < 2) return toast('Escolha pelo menos dois lançamentos.', true);
       for (const l of escolhidosVarios) {
@@ -417,6 +429,9 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
                   Sugestões{sugestoes.data ? ` (${sugestoes.data.length})` : ''}
                 </button>
                 <button className={'tab' + (modo === 'varios' ? ' ativo' : '')} onClick={() => setModo('varios')}>Vários lançamentos</button>
+                {item.valor < 0 && !!faturas.data?.length && (
+                  <button className={'tab' + (modo === 'fatura' ? ' ativo' : '')} onClick={() => setModo('fatura')}>Fatura do cartão</button>
+                )}
                 <button className={'tab' + (modo === 'novo' ? ' ativo' : '')} onClick={() => setModo('novo')}>Novo lançamento</button>
                 <button className={'tab' + (modo === 'transferencia' ? ' ativo' : '')} onClick={() => setModo('transferencia')}>Nova transferência</button>
               </div>
@@ -473,6 +488,29 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
                   {faltaVarios === 0 ? ' · valores iguais' : ` · ${faltaVarios > 0 ? 'faltam' : 'sobram'} ${brl(Math.abs(faltaVarios))}`}
                 </div>
                 <div className="muted small">Teve multa, juros, desconto, pagamento parcial ou o valor mudou? Altere o valor pago do lançamento e escolha o motivo.</div>
+              </>
+            )}
+            {modo === 'fatura' && (
+              <>
+                <Field label="Qual fatura este pagamento quitou?">
+                  <select className="select input" value={faturaSel} onChange={(e) => setFaturaSel(e.target.value)} autoFocus>
+                    <option value="">Selecione…</option>
+                    {(faturas.data ?? []).map((f) => (
+                      <option key={`${f.cartao_id}|${f.vencimento}`} value={`${f.cartao_id}|${f.vencimento}`}>
+                        {f.final ? `${f.nome} · final ${f.final}` : f.nome} · vence {dataBR(f.vencimento)} · em aberto {brl(f.em_aberto)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {fatura && (
+                  <div className={'small ' + (Math.abs(item.valor) > fatura.em_aberto ? 'alerta' : 'muted')}>
+                    {Math.abs(item.valor) > fatura.em_aberto
+                      ? <>O banco tem <b className="num">{brl(Math.abs(item.valor))}</b>, mais que o aberto nesta fatura (<b className="num">{brl(fatura.em_aberto)}</b>).</>
+                      : Math.abs(item.valor) === fatura.em_aberto
+                        ? <>Quita a fatura inteira ({fatura.compras} compra(s)).</>
+                        : <>Pagamento parcial: quita as compras mais antigas primeiro; continuam em aberto na fatura <b className="num">{brl(fatura.em_aberto - Math.abs(item.valor))}</b>.</>}
+                  </div>
+                )}
               </>
             )}
             {(modo === 'novo' || modo === 'transferencia') && (

@@ -244,6 +244,7 @@ async function criarRestante(l, diferenca, data, eid) {
     categoria_id: l.categoria_id, conta_bancaria_id: l.conta_bancaria_id, valor: -diferenca, vencimento: l.vencimento, documento: l.documento,
     observacao: [`Restante do pagamento parcial de ${data.split('-').reverse().join('/')}`, l.observacao].filter(Boolean).join(' — '),
     grupo_parcelas: l.grupo_parcelas, parcela: l.parcela, total_parcelas: l.total_parcelas, restante_de: l.id, centro_custo: l.centro_custo, forma_pagamento: l.forma_pagamento,
+    cartao_id: l.cartao_id ?? null, data_compra: l.data_compra ?? null, // compra de cartão: o restante continua na mesma fatura
   });
 }
 
@@ -384,6 +385,67 @@ conciliacaoRouter.post('/extrato/:id/conciliar-varios', async (req, res) => {
       if (motivo === 'parcial') await criarRestante(l, diferenca, item.data, req.eid);
     }
     await all('UPDATE extrato_itens SET lancamento_id = :lid, ajuste_motivo = NULL, ajuste_valor = NULL WHERE id = :id', { lid: ids[0], id: item.id });
+  });
+  res.json(await buscarItem(item.id, req.eid));
+});
+
+// Fatura de cartão paga pela conta: lista as faturas com compras em aberto, para escolher qual o movimento pagou.
+conciliacaoRouter.get('/extrato/:id/faturas', async (req, res) => {
+  const item = await buscarItem(req.params.id, req.eid);
+  if (item.valor >= 0) return res.json([]);
+  res.json(await all(
+    `SELECT k.id AS cartao_id, k.nome, k.final, l.vencimento::text AS vencimento, SUM(l.valor)::bigint AS em_aberto, COUNT(*)::int AS compras
+     FROM lancamentos l JOIN cartoes k ON k.id = l.cartao_id
+     WHERE l.empresa_id = :eid AND l.tipo = 'pagar' AND l.data_pagamento IS NULL AND l.cartao_id IS NOT NULL
+     GROUP BY k.id, k.nome, k.final, l.vencimento ORDER BY l.vencimento, k.nome LIMIT 24`,
+    { eid: req.eid },
+  ).then((r) => r.map((f) => ({ ...f, em_aberto: Number(f.em_aberto) }))));
+});
+
+// Pagamento de fatura (inteira ou parte dela, ex.: antecipação): o valor do banco quita as compras da fatura da mais
+// antiga para a mais nova; a que não couber inteira é paga em parte e o restante continua em aberto na mesma fatura.
+// Fica como conciliação em conjunto: o Desfazer reabre tudo (e apaga o restante).
+conciliacaoRouter.post('/extrato/:id/conciliar-fatura', async (req, res) => {
+  const item = await buscarItem(req.params.id, req.eid);
+  check(!item.lancamento_id, 'Este item já está conciliado.', 409);
+  check(!item.ignorado, 'Este item está marcado como ignorado.', 409);
+  check(item.valor < 0, 'Fatura de cartão só concilia com saída do banco.');
+  const cartao = optId(req.body.cartao_id);
+  const venc = req.body.vencimento;
+  check(cartao && isDate(venc), 'Escolha a fatura.');
+  check(await get('SELECT 1 FROM cartoes WHERE id = :id AND empresa_id = :eid', { id: cartao, eid: req.eid }), 'Cartão não encontrado.');
+  const ids = (await all(
+    `SELECT id FROM lancamentos WHERE empresa_id = :eid AND cartao_id = :cartao AND vencimento = :venc AND tipo = 'pagar' AND data_pagamento IS NULL
+     ORDER BY COALESCE(data_compra, vencimento), id`,
+    { eid: req.eid, cartao, venc },
+  )).map((r) => r.id);
+  check(ids.length, 'Esta fatura não tem compras em aberto.');
+  const banco = Math.abs(item.valor);
+  const reais = (c) => (c / 100).toFixed(2).replace('.', ',');
+  await transaction(async () => {
+    const lista = [];
+    for (const id of ids) lista.push(await buscarLancamento(id, req.eid));
+    const aberto = lista.reduce((s, l) => s + l.valor, 0);
+    check(banco <= aberto, `O banco tem R$ ${reais(banco)}, mais que o aberto na fatura (R$ ${reais(aberto)}). Escolha outra fatura ou use Vários lançamentos.`);
+    let resta = banco;
+    let primeiro = null;
+    for (const l of lista) {
+      if (resta <= 0) break;
+      check(!l.extrato_id, `"${l.descricao}" já está conciliado com outro item do extrato.`, 409);
+      const pago = Math.min(resta, l.valor);
+      const diferenca = pago - l.valor; // 0 ou negativo (parcial)
+      const motivo = diferenca ? 'parcial' : null;
+      await all(
+        `UPDATE lancamentos SET data_pagamento = :data, valor_pago = :pago, conta_bancaria_id = :conta, origem_baixa = 'conciliacao', extrato_lote_id = :x,
+           valor = :novo_valor, juros = :juros, multa = :multa, desconto = :desconto, lote_ajuste_motivo = :motivo, lote_ajuste_valor = :dif
+         WHERE id = :id AND empresa_id = :eid`,
+        { ...ajustesDaDiferenca(l, diferenca, motivo), data: item.data, pago, conta: item.conta_bancaria_id, x: item.id, motivo, dif: diferenca || null, id: l.id, eid: req.eid },
+      );
+      if (motivo) await criarRestante(l, diferenca, item.data, req.eid);
+      primeiro = primeiro ?? l.id;
+      resta -= pago;
+    }
+    await all('UPDATE extrato_itens SET lancamento_id = :lid, ajuste_motivo = NULL, ajuste_valor = NULL WHERE id = :id', { lid: primeiro, id: item.id });
   });
   res.json(await buscarItem(item.id, req.eid));
 });
