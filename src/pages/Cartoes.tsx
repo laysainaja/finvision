@@ -113,6 +113,18 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
       };
     });
   }, [compras]);
+  // Pagamentos da fatura como lançamentos próprios (data em que saiu da conta): um por dia e conta.
+  const pagamentos = useMemo(() => {
+    const m = new Map<string, { data: string; conta: string | null; valor: number }>();
+    for (const l of compras) {
+      if (!l.data_pagamento) continue;
+      const k = `${l.data_pagamento}|${l.conta_bancaria_id ?? ''}`;
+      const p = m.get(k) ?? { data: l.data_pagamento, conta: l.conta_nome, valor: 0 };
+      p.valor += l.valor_pago ?? l.valor;
+      m.set(k, p);
+    }
+    return [...m.values()].sort((a, b) => a.data.localeCompare(b.data));
+  }, [compras]);
   const [nova, setNova] = useState(false);
   const [editar, setEditar] = useState<Lancamento | null>(null);
   const [pagar, setPagar] = useState(false);
@@ -174,7 +186,7 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
             <tr><th>Compra</th><th>Descrição</th><th>Categoria</th><th>Situação</th><th className="r">Valor (R$)</th></tr>
           </thead>
           <tbody>
-            {linhas.map(({ principal: l, aberta, valor, pago, falta, parcial }) => (
+            {linhas.map(({ principal: l, aberta, valor }) => (
               <tr key={l.id}>
                 <td className="num">{l.data_compra ? dataBR(l.data_compra) : <span className="muted">—</span>}</td>
                 <td>
@@ -185,20 +197,33 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
                   <div className="desc-sub">{[l.contato, l.centro_custo].filter(Boolean).join(' · ')}</div>
                 </td>
                 <td>{l.categoria_nome ?? <span className="muted">Sem categoria</span>}</td>
-                <td>
-                  {parcial ? (
-                    <>
-                      <span className={'badge badge-' + aberta!.status}>Pago em parte</span>
-                      <div className="desc-sub">pago <span className="num">{brl(pago)}</span> · falta <span className="num">{brl(falta)}</span></div>
-                    </>
-                  ) : <StatusBadge status={(aberta ?? l).status} />}
-                </td>
-                <td className="r num saida">{brl(parcial ? valor : l.valor_pago ?? l.valor)}</td>
+                <td><StatusBadge status={(aberta ?? l).status} /></td>
+                <td className="r num saida">{brl(valor)}</td>
               </tr>
             ))}
+            {pagamentos.map((p) => {
+              const antecipado = !!fatura && p.data <= fatura.fechamento;
+              return (
+                <tr key={`pg-${p.data}-${p.conta}`} className="linha-pagamento">
+                  <td className="num">{dataBR(p.data)}</td>
+                  <td>
+                    <div className="desc-principal">{antecipado ? 'Pagamento antecipado' : 'Pagamento da fatura'}</div>
+                    <div className="desc-sub">{p.conta ? `pago pela ${p.conta}` : ''}</div>
+                  </td>
+                  <td><span className="muted">—</span></td>
+                  <td><StatusBadge status="pago" /></td>
+                  <td className="r num entrada">−{brl(p.valor)}</td>
+                </tr>
+              );
+            })}
           </tbody>
           {compras.length > 0 && (
-            <tfoot><tr><td colSpan={4}>{linhas.length} compra(s)</td><td className="r num">{brl(compras.reduce((s, l) => s + (l.valor_pago ?? l.valor), 0))}</td></tr></tfoot>
+            <tfoot>
+              <tr><td colSpan={4}>{linhas.length} compra(s)</td><td className="r num">{brl(linhas.reduce((s, x) => s + x.valor, 0))}</td></tr>
+              {pagamentos.length > 0 && (
+                <tr><td colSpan={4}>Falta pagar</td><td className="r num">{brl(fatura?.em_aberto ?? abertas.reduce((s, l) => s + l.valor, 0))}</td></tr>
+              )}
+            </tfoot>
           )}
         </table>
         {det.data && !compras.length && <div className="vazio">Nenhuma compra nesta fatura ainda.</div>}
