@@ -144,8 +144,7 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
         <div className="cartoes-extrato">
           <div className="cartao-extrato" style={{ cursor: 'default' }}>
             <span className="kpi-label">Situação</span>
-            <span><span className={'badge ' + SITUACAO[fatura.situacao].classe}>{SITUACAO[fatura.situacao].label}</span>{fatura.pago_em && fatura.situacao === 'paga' && <span className="muted small"> em {dataBR(fatura.pago_em)}</span>}
-              {fatura.situacao !== 'paga' && fatura.em_aberto < fatura.total && <span className="muted small"> · já pago {brl(fatura.total - fatura.em_aberto)}</span>}</span>
+            <span><span className={'badge ' + SITUACAO[fatura.situacao].classe}>{SITUACAO[fatura.situacao].label}</span>{fatura.pago_em && fatura.situacao === 'paga' && <span className="muted small"> em {dataBR(fatura.pago_em)}</span>}</span>
           </div>
           <div className="cartao-extrato" style={{ cursor: 'default' }}>
             <span className="kpi-label">Fecha em</span>
@@ -156,8 +155,11 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
             <span className="cartao-valor num">{dataBR(fatura.vencimento)}</span>
           </div>
           <div className="cartao-extrato" style={{ cursor: 'default' }}>
-            <span className="kpi-label">Total da fatura (R$)</span>
-            <span className="cartao-valor num saida">{brl(fatura.total)}</span>
+            <span className="kpi-label">Valor da fatura (R$)</span>
+            <span className="cartao-valor num saida">{brl(fatura.total - (fatura.antecipado ?? 0))}</span>
+            {(fatura.antecipado ?? 0) > 0 && (
+              <span className="muted small">compras <span className="num">{brl(fatura.total)}</span> · antecipado <span className="num">{brl(fatura.antecipado)}</span></span>
+            )}
           </div>
           <div className="cartao-extrato total" style={{ cursor: 'default' }}>
             <span className="kpi-label">Falta pagar (R$)</span>

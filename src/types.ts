@@ -365,6 +365,7 @@ export interface Fatura {
   compras_em_aberto: number;
   total: number;
   em_aberto: number;
+  antecipado: number; // pago até o fechamento: abate o valor da fatura
   pago_em: string | null;
   situacao: SituacaoFatura;
 }

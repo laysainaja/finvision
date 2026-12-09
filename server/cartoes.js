@@ -74,14 +74,19 @@ const FATURAS_SQL = `
   SELECT l.vencimento::text AS vencimento, COUNT(*) FILTER (WHERE l.restante_de IS NULL)::int AS compras, SUM(l.valor)::bigint AS total,
     COALESCE(SUM(l.valor) FILTER (WHERE l.data_pagamento IS NULL), 0)::bigint AS em_aberto,
     COUNT(*) FILTER (WHERE l.data_pagamento IS NULL)::int AS compras_em_aberto,
-    MAX(l.data_pagamento)::text AS pago_em
+    MAX(l.data_pagamento)::text AS pago_em,
+    COALESCE(json_agg(json_build_object('d', l.data_pagamento::text, 'v', l.valor)) FILTER (WHERE l.data_pagamento IS NOT NULL), '[]') AS pagos
   FROM lancamentos l WHERE l.empresa_id = :eid AND l.cartao_id = :cartao AND l.tipo = 'pagar'
   GROUP BY l.vencimento ORDER BY l.vencimento`;
 
 function situacaoFatura(cartao, f, dia) {
   const fechamento = fechamentoDaFatura(cartao, f.vencimento);
   const situacao = f.compras_em_aberto === 0 ? 'paga' : dia <= fechamento ? 'aberta' : dia <= f.vencimento ? 'fechada' : 'vencida';
-  return { ...f, fechamento, situacao };
+  // Antecipado: o que foi pago até o dia do fechamento. Abate o valor da fatura (ela fecha valendo só o resto);
+  // o que é pago depois do fechamento é pagamento da fatura, e o valor dela não muda.
+  const { pagos = [], ...resto } = f;
+  const antecipado = (typeof pagos === 'string' ? JSON.parse(pagos) : pagos).filter((p) => p.d <= fechamento).reduce((s, p) => s + Number(p.v), 0);
+  return { ...resto, fechamento, situacao, antecipado };
 }
 
 cartoesRouter.get('/cartoes', async (req, res) => {
@@ -146,7 +151,7 @@ cartoesRouter.get('/cartoes/:id/faturas', async (req, res) => {
   // A fatura do momento (onde cai uma compra feita hoje) aparece mesmo sem compras.
   const atual = vencimentoFatura(cartao, dia);
   if (!faturas.some((f) => f.vencimento === atual)) {
-    faturas.push(situacaoFatura(cartao, { vencimento: atual, compras: 0, total: 0, em_aberto: 0, compras_em_aberto: 0, pago_em: null }, dia));
+    faturas.push(situacaoFatura(cartao, { vencimento: atual, compras: 0, total: 0, em_aberto: 0, compras_em_aberto: 0, pago_em: null, pagos: [] }, dia));
     faturas.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
   }
   res.json({ cartao, fatura_atual: atual, faturas });
