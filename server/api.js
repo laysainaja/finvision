@@ -389,7 +389,9 @@ async function lerLancamento(body, eid, atual = null) {
     check(isDate(body.data_compra), 'Informe a data da compra no cartão.');
     l.data_compra = body.data_compra;
     const mudou = !atual || Number(atual.cartao_id) !== Number(l.cartao_id) || String(atual.data_compra ?? '') !== l.data_compra;
-    if (mudou) l.vencimento = vencimentoFatura(cartao, l.data_compra, Math.max(0, (atual?.parcela ?? 1) - 1));
+    // Parcela N de uma compra parcelada no cartão fica na fatura N. Lançamento que não era do cartão (ex.: uma conta
+    // de plano mensal passada para o cartão) é uma cobrança só, na fatura da data informada.
+    if (mudou) l.vencimento = vencimentoFatura(cartao, l.data_compra, atual?.cartao_id ? Math.max(0, (atual.parcela ?? 1) - 1) : 0);
     l.conta_bancaria_id = l.conta_bancaria_id ?? cartao.conta_bancaria_id;
     l.forma_pagamento = 'Cartão de crédito';
   }

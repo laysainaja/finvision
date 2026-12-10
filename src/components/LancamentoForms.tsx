@@ -81,7 +81,7 @@ export function LancamentoForm({
   const cartao = cartoesQ.data?.find((c) => c.id === f.cartao_id) ?? null;
   // Na edição de uma compra já lançada, o vencimento só é recalculado se mudar o cartão ou a data da compra.
   const cartaoMudou = !lancamento || lancamento.cartao_id !== f.cartao_id || lancamento.data_compra !== f.data_compra;
-  const vencCartao = cartao ? (cartaoMudou ? vencimentoFatura(cartao, f.data_compra, Math.max(0, (lancamento?.parcela ?? 1) - 1)) : lancamento!.vencimento) : null;
+  const vencCartao = cartao ? (cartaoMudou ? vencimentoFatura(cartao, f.data_compra, lancamento?.cartao_id ? Math.max(0, (lancamento.parcela ?? 1) - 1) : 0) : lancamento!.vencimento) : null;
   const escolherCartao = (v: string) => {
     const c = cartoesQ.data?.find((x) => x.id === Number(v));
     setF((x) => ({ ...x, cartao_id: v === '' ? '' : Number(v), ...(c && { conta_bancaria_id: c.conta_bancaria_id ?? x.conta_bancaria_id, forma_pagamento: 'Cartão de crédito', jaPago: false }) }));
