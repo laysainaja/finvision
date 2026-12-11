@@ -426,24 +426,32 @@ conciliacaoRouter.post('/extrato/:id/conciliar-fatura', async (req, res) => {
     const lista = [];
     for (const id of ids) lista.push(await buscarLancamento(id, req.eid));
     const aberto = lista.reduce((s, l) => s + l.valor, 0);
-    check(banco <= aberto, `O banco tem R$ ${reais(banco)}, mais que o aberto na fatura (R$ ${reais(aberto)}). Escolha outra fatura ou use Vários lançamentos.`);
-    let resta = banco;
+    // Banco diferente do aberto na fatura: a pessoa diz o que é. Maior: multa ou juros. Menor: pagamento parcial
+    // (quita as mais antigas e o resto fica em aberto) ou desconto. Multa, juros e desconto ficam na maior compra.
+    const dif = banco - aberto;
+    const motivoFatura = dif > 0 ? req.body.motivo : dif < 0 ? (req.body.motivo ?? 'parcial') : null;
+    if (dif > 0) check(['multa', 'juros'].includes(motivoFatura), `O banco tem R$ ${reais(banco)}, mais que o aberto na fatura (R$ ${reais(aberto)}): informe se a diferença é multa ou juros.`);
+    if (dif < 0) check(['parcial', 'desconto'].includes(motivoFatura), 'O banco tem valor menor que a fatura: informe se é pagamento parcial ou desconto.');
+    const alvo = motivoFatura && motivoFatura !== 'parcial' ? lista.reduce((m, l) => (l.valor > m.valor ? l : m), lista[0]) : null;
+    if (motivoFatura === 'desconto') check(alvo.valor + dif > 0, 'O desconto não pode ser maior que a maior compra da fatura. Use Vários lançamentos.');
+    let resta = motivoFatura === 'parcial' ? banco : aberto;
     let primeiro = null;
     for (const l of lista) {
       if (resta <= 0) break;
       check(!l.extrato_id, `"${l.descricao}" já está conciliado com outro item do extrato.`, 409);
-      const pago = Math.min(resta, l.valor);
-      const diferenca = pago - l.valor; // 0 ou negativo (parcial)
-      const motivo = diferenca ? 'parcial' : null;
+      const quitado = Math.min(resta, l.valor);
+      const pago = l === alvo ? quitado + dif : quitado;
+      const diferenca = pago - l.valor; // 0, negativo (parcial/desconto) ou positivo (multa/juros)
+      const motivo = diferenca ? (l === alvo ? motivoFatura : 'parcial') : null;
+      resta -= quitado;
       await all(
         `UPDATE lancamentos SET data_pagamento = :data, valor_pago = :pago, conta_bancaria_id = :conta, origem_baixa = 'conciliacao', extrato_lote_id = :x,
            valor = :novo_valor, juros = :juros, multa = :multa, desconto = :desconto, lote_ajuste_motivo = :motivo, lote_ajuste_valor = :dif
          WHERE id = :id AND empresa_id = :eid`,
         { ...ajustesDaDiferenca(l, diferenca, motivo), data: item.data, pago, conta: item.conta_bancaria_id, x: item.id, motivo, dif: diferenca || null, id: l.id, eid: req.eid },
       );
-      if (motivo) await criarRestante(l, diferenca, item.data, req.eid);
+      if (motivo === 'parcial') await criarRestante(l, diferenca, item.data, req.eid);
       primeiro = primeiro ?? l.id;
-      resta -= pago;
     }
     await all('UPDATE extrato_itens SET lancamento_id = :lid, ajuste_motivo = NULL, ajuste_valor = NULL WHERE id = :id', { lid: primeiro, id: item.id });
   });

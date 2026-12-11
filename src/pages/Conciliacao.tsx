@@ -267,6 +267,10 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
   const faturas = useApi<FaturaAberta[]>(pendente && item.valor < 0 ? `${base}/extrato/${item.id}/faturas` : null);
   const [faturaSel, setFaturaSel] = useState('');
   const fatura = (faturas.data ?? []).find((f) => `${f.cartao_id}|${f.vencimento}` === faturaSel);
+  const difFatura = fatura ? Math.abs(item.valor) - fatura.em_aberto : 0;
+  const motivosFatura: MotivoDiferenca[] = difFatura > 0 ? ['multa', 'juros'] : difFatura < 0 ? ['parcial', 'desconto'] : [];
+  const [motivoFatura, setMotivoFatura] = useState<MotivoDiferenca | null>(null);
+  useEffect(() => setMotivoFatura(null), [faturaSel]);
   const pagoDe = (l: Sugestao) => (pagosVarios[l.id] === undefined ? l.valor : paraCentavos(pagosVarios[l.id]));
   const somaVarios = escolhidosVarios.reduce((s, l) => s + (Number.isFinite(pagoDe(l)) ? pagoDe(l) : 0), 0);
   const faltaVarios = Math.abs(item.valor) - somaVarios;
@@ -308,9 +312,9 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
   const conciliar = () => {
     if (modo === 'fatura') {
       if (!fatura) return toast('Escolha a fatura que foi paga.', true);
-      if (Math.abs(item.valor) > fatura.em_aberto) return toast('O valor do banco é maior que o aberto nesta fatura.', true);
-      const parcial = Math.abs(item.valor) < fatura.em_aberto;
-      return rodar(() => api.post(`${base}/extrato/${item.id}/conciliar-fatura`, { cartao_id: fatura.cartao_id, vencimento: fatura.vencimento }),
+      if (difFatura !== 0 && !motivoFatura) return toast('O valor do banco é diferente da fatura: diga o que é a diferença.', true);
+      const parcial = difFatura < 0 && motivoFatura === 'parcial';
+      return rodar(() => api.post(`${base}/extrato/${item.id}/conciliar-fatura`, { cartao_id: fatura.cartao_id, vencimento: fatura.vencimento, ...(difFatura !== 0 && { motivo: motivoFatura }) }),
         parcial ? `Pagamento parcial da fatura conciliado. Continuam em aberto ${brl(fatura.em_aberto - Math.abs(item.valor))}.` : 'Fatura paga e conciliada.');
     }
     if (modo === 'varios') {
@@ -502,14 +506,22 @@ function LinhaConciliacao({ item }: { item: ExtratoItem }) {
                     ))}
                   </select>
                 </Field>
-                {fatura && (
-                  <div className={'small ' + (Math.abs(item.valor) > fatura.em_aberto ? 'alerta' : 'muted')}>
-                    {Math.abs(item.valor) > fatura.em_aberto
-                      ? <>O banco tem <b className="num">{brl(Math.abs(item.valor))}</b>, mais que o aberto nesta fatura (<b className="num">{brl(fatura.em_aberto)}</b>).</>
-                      : Math.abs(item.valor) === fatura.em_aberto
-                        ? <>Quita a fatura inteira ({fatura.compras} compra(s)).</>
-                        : <>Pagamento parcial: quita as compras mais antigas primeiro; continuam em aberto na fatura <b className="num">{brl(fatura.em_aberto - Math.abs(item.valor))}</b>.</>}
-                  </div>
+                {fatura && difFatura === 0 && <div className="small muted">Quita a fatura inteira ({fatura.compras} compra(s)).</div>}
+                {fatura && difFatura !== 0 && (
+                  <fieldset className="conc-diferenca">
+                    <legend>
+                      O banco tem <b className="num">{brl(Math.abs(item.valor))}</b> e a fatura <b className="num">{brl(fatura.em_aberto)}</b>.
+                      {' '}O que é a diferença de <b className="num">{brl(Math.abs(difFatura))}</b>?
+                    </legend>
+                    {motivosFatura.map((m) => (
+                      <label key={m} className="check">
+                        <input type="radio" name={`motivo-fatura-${item.id}`} checked={motivoFatura === m} onChange={() => setMotivoFatura(m)} />{' '}
+                        {m === 'parcial' ? 'Pagamento parcial (antecipação; o resto continua na fatura)' : NOME_MOTIVO[m]}
+                      </label>
+                    ))}
+                    {motivoFatura === 'parcial' && <div className="muted small">Quita as compras mais antigas primeiro; continuam em aberto <b className="num">{brl(-difFatura)}</b>.</div>}
+                    {(motivoFatura === 'multa' || motivoFatura === 'juros' || motivoFatura === 'desconto') && <div className="muted small">Quita a fatura inteira; {NOME_MOTIVO[motivoFatura].toLowerCase()} de <b className="num">{brl(Math.abs(difFatura))}</b> fica registrado.</div>}
+                  </fieldset>
                 )}
               </>
             )}
