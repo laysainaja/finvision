@@ -168,8 +168,8 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
           </div>
           <div className="cartao-extrato" style={{ cursor: 'default' }}>
             <span className="kpi-label">Valor da fatura (R$)</span>
-            <span className="cartao-valor num saida">{brl(fatura.total - (fatura.antecipado ?? 0))}</span>
-            {(fatura.antecipado ?? 0) > 0 && (
+            <span className="cartao-valor num saida">{brl(fatura.situacao === 'paga' ? fatura.total : fatura.total - (fatura.antecipado ?? 0))}</span>
+            {fatura.situacao !== 'paga' && (fatura.antecipado ?? 0) > 0 && (
               <span className="muted small">compras <span className="num">{brl(fatura.total)}</span> · antecipado <span className="num">{brl(fatura.antecipado)}</span></span>
             )}
           </div>
