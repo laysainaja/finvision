@@ -393,7 +393,8 @@ export function BaixaModal({ lancamentos, contaPadrao, titulo, onClose, onSaved,
   // Lote com pagamento parcial (fatura do cartão): paga-se um valor menor que o total; o resto continua em aberto.
   const [loteParcial, setLoteParcial] = useState(false);
   const [valorLote, setValorLote] = useState(total);
-  const loteOk = !loteParcial || (valorLote > 0 && valorLote < total);
+  const loteOk = (!loteParcial || (valorLote > 0 && valorLote < total)) && (unico !== null || desconto < (loteParcial ? valorLote : total) + juros + multa);
+  const pagoLote = (loteParcial ? valorLote : total) + juros + multa - desconto; // o que sai da conta no lote
   // Valor pago: original + juros + multa − desconto, a menos que a pessoa digite outro (no parcial, digita quanto pagou agora).
   const calculado = (unico?.valor ?? 0) + juros + multa - desconto;
   const valor = pagoManual ?? (parcial ? 0 : calculado);
@@ -408,7 +409,7 @@ export function BaixaModal({ lancamentos, contaPadrao, titulo, onClose, onSaved,
             data_pagamento: data, valor_pago: valor, conta_bancaria_id: conta || null, juros, multa, desconto,
             ...(parcial && { parcial: true, vencimento_restante: vencRestante }),
           })
-        : api.post(`${base}/lancamentos/baixa-lote`, { ids: lancamentos.map((l) => l.id), data_pagamento: data, conta_bancaria_id: conta || null, ...(loteParcial && { valor_total: valorLote }) }),
+        : api.post(`${base}/lancamentos/baixa-lote`, { ids: lancamentos.map((l) => l.id), data_pagamento: data, conta_bancaria_id: conta || null, ...(loteParcial && { valor_total: valorLote }), ...(aceitaParcialLote && { juros, multa, desconto }) }),
     );
     if (ok) {
       toast(unico ? `${nomes.feito}: ${unico.descricao}` : loteParcial ? `Pagamento parcial registrado. Falta ${brl(total - valorLote)}.` : `${lancamentos.length} lançamentos baixados.`);
@@ -467,10 +468,13 @@ export function BaixaModal({ lancamentos, contaPadrao, titulo, onClose, onSaved,
               Pagamento parcial (antecipei uma parte; o restante continua na fatura)
             </label>
             {loteParcial && (
-              <Field label="Valor pago agora">
+              <Field label="Valor das compras pago agora">
                 <MoneyInput value={valorLote} onChange={setValorLote} />
               </Field>
             )}
+            <Field label="Juros"><MoneyInput value={juros} onChange={setJuros} /></Field>
+            <Field label="Multa"><MoneyInput value={multa} onChange={setMulta} /></Field>
+            <Field label="Desconto"><MoneyInput value={desconto} onChange={setDesconto} /></Field>
           </>
         )}
         <Field label="Conta bancária" className="full">
@@ -482,6 +486,15 @@ export function BaixaModal({ lancamentos, contaPadrao, titulo, onClose, onSaved,
           </select>
         </Field>
       </div>
+      {!unico && aceitaParcialLote && (juros > 0 || multa > 0 || desconto > 0) && (
+        <div className="muted small">
+          Compras <b className="num">{brl(loteParcial ? valorLote : total)}</b>
+          {juros > 0 && <> + juros <b className="num">{brl(juros)}</b></>}
+          {multa > 0 && <> + multa <b className="num">{brl(multa)}</b></>}
+          {desconto > 0 && <> − desconto <b className="num">{brl(desconto)}</b></>}
+          {' '}= sai da conta <b className="num">{brl(pagoLote)}</b>
+        </div>
+      )}
       {!unico && loteParcial && (
         <div className={'small ' + (loteOk ? 'muted' : 'alerta')}>
           {loteOk ? <>Quita as compras mais antigas primeiro. Continua em aberto na fatura: <b className="num">{brl(total - valorLote)}</b>.</> : <>Digite um valor maior que zero e menor que <b className="num">{brl(total)}</b>.</>}
