@@ -135,6 +135,35 @@ cartoesRouter.put('/cartoes/:id', async (req, res) => {
   res.json(r);
 });
 
+// Corrige um pagamento da fatura (todas as compras pagas no mesmo dia pela mesma conta): troca a conta e/ou a data.
+// Não mexe no que veio da conciliação com o extrato (aí a conta é a do extrato: desfaça a conciliação para mudar).
+cartoesRouter.post('/cartoes/:id/fatura/pagamento', async (req, res) => {
+  const cartao = await buscarCartao(req.params.id, req.eid);
+  const b = req.body ?? {};
+  const venc = String(b.vencimento ?? '');
+  const data = String(b.data_pagamento ?? '');
+  const novaData = String(b.nova_data ?? data);
+  check(isDate(venc) && isDate(data), 'Pagamento inválido.');
+  check(isDate(novaData), 'Data do pagamento inválida.');
+  check(novaData <= hoje(), 'A data do pagamento não pode ser no futuro.');
+  const contaAtual = optId(b.conta_atual);
+  const novaConta = optId(b.conta_bancaria_id);
+  check(novaConta, 'Escolha a conta que pagou.');
+  check(await get('SELECT 1 FROM contas_bancarias WHERE id = :id AND empresa_id = :eid', { id: novaConta, eid: req.eid }), 'Conta bancária inválida.');
+  const filtro = `empresa_id = :eid AND cartao_id = :cartao AND tipo = 'pagar' AND vencimento = :venc AND data_pagamento = :data
+    AND conta_bancaria_id IS NOT DISTINCT FROM :conta`;
+  const p = { eid: req.eid, cartao: cartao.id, venc, data, conta: contaAtual };
+  const itens = await all(`SELECT id, extrato_lote_id, origem_baixa, (SELECT 1 FROM extrato_itens x WHERE x.lancamento_id = l.id LIMIT 1) AS no_extrato
+    FROM lancamentos l WHERE ${filtro}`, p);
+  check(itens.length, 'Pagamento não encontrado. Atualize a tela.');
+  check(!itens.some((l) => l.extrato_lote_id || l.no_extrato || l.origem_baixa === 'conciliacao'),
+    'Este pagamento foi conciliado com o extrato do banco, então a conta é a do extrato. Para mudar, desfaça a conciliação.');
+  check(!itens.some((l) => l.origem_baixa === 'asaas'), 'Este pagamento saiu pelo Asaas e não pode ter a conta trocada aqui.');
+  const r = await all(`UPDATE lancamentos SET conta_bancaria_id = :nova, data_pagamento = :novaData WHERE ${filtro} RETURNING id`,
+    { ...p, nova: novaConta, novaData });
+  res.json({ alterados: r.length });
+});
+
 // Só exclui cartão sem compras; com compras, desative (as compras continuam nos relatórios).
 cartoesRouter.delete('/cartoes/:id', async (req, res) => {
   const c = await buscarCartao(req.params.id, req.eid);

@@ -115,12 +115,13 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
   }, [compras]);
   // Pagamentos da fatura como lançamentos próprios (data em que saiu da conta): um por dia e conta.
   const pagamentos = useMemo(() => {
-    const m = new Map<string, { data: string; conta: string | null; valor: number }>();
+    const m = new Map<string, { data: string; conta: string | null; contaId: number | null; valor: number; travado: boolean }>();
     for (const l of compras) {
       if (!l.data_pagamento) continue;
       const k = `${l.data_pagamento}|${l.conta_bancaria_id ?? ''}`;
-      const p = m.get(k) ?? { data: l.data_pagamento, conta: l.conta_nome, valor: 0 };
+      const p = m.get(k) ?? { data: l.data_pagamento, conta: l.conta_nome, contaId: l.conta_bancaria_id ?? null, valor: 0, travado: false };
       p.valor += l.valor_pago ?? l.valor;
+      if ((l as Lancamento & { extrato_id?: number | null }).extrato_id || l.origem_baixa === 'conciliacao') p.travado = true;
       m.set(k, p);
     }
     return [...m.values()].sort((a, b) => a.data.localeCompare(b.data));
@@ -129,6 +130,7 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
   const [editar, setEditar] = useState<Lancamento | null>(null);
   const [pagar, setPagar] = useState(false);
   const [pagarAsaas, setPagarAsaas] = useState(false);
+  const [corrigir, setCorrigir] = useState<{ data: string; contaId: number | null; conta: string | null; valor: number; travado: boolean } | null>(null);
   const asaas = useAsaasPagamentos();
   // Pix da fatura pelo Asaas (preparado/enviado) desta fatura: aparece aqui, com o OK, como em Contas a pagar.
   const pixFatura = asaas.pagamentos.filter((p) => p.cartao_id === cartao.id && p.vencimento === venc);
@@ -207,7 +209,9 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
                 <tr key={`pg-${p.data}-${p.conta}`} className="linha-pagamento">
                   <td className="num">{dataBR(p.data)}</td>
                   <td>
-                    <div className="desc-principal">{antecipado ? 'Pagamento antecipado' : 'Pagamento da fatura'}</div>
+                    <div className="desc-principal">
+                      <button type="button" className="desc-link" onClick={() => setCorrigir(p)} title="Trocar a conta ou a data do pagamento">{antecipado ? 'Pagamento antecipado' : 'Pagamento da fatura'}</button>
+                    </div>
                     <div className="desc-sub">{p.conta ? `pago pela ${p.conta}` : ''}</div>
                   </td>
                   <td><span className="muted">—</span></td>
@@ -237,6 +241,7 @@ function Faturas({ cartao, onEditar }: { cartao: Cartao; onEditar: () => void })
         Cada compra continua com a própria categoria nos relatórios.
       </p>
 
+      {corrigir && venc && <CorrigirPagamento cartaoId={cartao.id} vencimento={venc} pagamento={corrigir} onClose={() => setCorrigir(null)} onSalvo={() => { setCorrigir(null); recarregar(); }} />}
       {nova && <LancamentoForm tipo="pagar" cartaoInicial={cartao.id} onClose={() => setNova(false)} onSaved={concluir} />}
       {editar && <LancamentoForm tipo="pagar" lancamento={editar} onClose={() => setEditar(null)} onSaved={concluir} />}
       {pagarAsaas && (
@@ -349,6 +354,46 @@ function CartaoForm({ cartao, onClose, onSalvo }: { cartao: Cartao | null; onClo
           Mudar esses dias vale para as próximas compras; as já lançadas mantêm o vencimento.
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/** Corrige um pagamento da fatura: troca a conta que pagou e, se preciso, a data. */
+function CorrigirPagamento({ cartaoId, vencimento, pagamento: p, onClose, onSalvo }: {
+  cartaoId: number; vencimento: string; pagamento: { data: string; contaId: number | null; conta: string | null; valor: number; travado: boolean }; onClose: () => void; onSalvo: () => void;
+}) {
+  const { base, contas } = useEmpresa();
+  const acao = useAcao();
+  const [conta, setConta] = useState<number | ''>(p.contaId ?? '');
+  const [data, setData] = useState(p.data);
+  const mudou = conta !== (p.contaId ?? '') || data !== p.data;
+  const salvar = async () => {
+    if (await acao(() => api.post(`${base}/cartoes/${cartaoId}/fatura/pagamento`, { vencimento, data_pagamento: p.data, conta_atual: p.contaId, conta_bancaria_id: conta || null, nova_data: data }), 'Pagamento corrigido.')) onSalvo();
+  };
+  return (
+    <Modal titulo="Pagamento da fatura" onClose={onClose} largura={460}
+      rodape={<>
+        <button className="btn" onClick={onClose}>{p.travado ? 'Fechar' : 'Cancelar'}</button>
+        {!p.travado && <button className="btn btn-primary" disabled={!mudou || !conta} onClick={salvar}>Salvar</button>}
+      </>}>
+      <p style={{ marginTop: 0 }}><b className="num">{brl(p.valor)}</b> pagos em {dataBR(p.data)}{p.conta ? ` pela ${p.conta}` : ''}.</p>
+      {p.travado ? (
+        <p className="muted">Este pagamento foi conciliado com o extrato do banco (ou saiu pelo Asaas), então a conta é a do extrato.
+          Para trocar, desfaça a conciliação em Conciliação e concilie de novo na conta certa.</p>
+      ) : (
+        <>
+          <Field label="Conta que pagou">
+            <select className="select input" value={conta} onChange={(e) => setConta(e.target.value === '' ? '' : Number(e.target.value))}>
+              <option value="">Escolha a conta</option>
+              {contas.filter((c) => c.ativa || c.id === p.contaId).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+            </select>
+          </Field>
+          <Field label="Data do pagamento">
+            <input type="date" className="input" value={data} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setData(e.target.value)} />
+          </Field>
+          <p className="muted small">Vale para todas as compras desta fatura pagas nesse dia por essa conta. O saldo das contas se ajusta sozinho.</p>
+        </>
+      )}
     </Modal>
   );
 }
